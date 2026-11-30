@@ -48,7 +48,7 @@
 #define WIFI_TX_POWER_RAW 44   // 11.0 dBm
 
 // ===== OTA =====
-#define FIRMWARE_VERSION  "2026.11.30"
+#define FIRMWARE_VERSION  "2026.12.01"
 // GitHub Pages version.json
 #define OTA_CHECK_URL     "https://pm.covid.dynv6.net/firmware/version.json"
 
@@ -78,13 +78,13 @@
 #define FAN_PULSE_PER_REV 2   // 4 线风扇典型 2 脉冲/转
 
 // ===== 控制参数（羽粉场景分级）=====
-// <20         : 0%      停转
-// 20~35       : 30~40%  低速常开，抑制累积
+// <25         : 0%      停转
+// 25~35       : 30~40%  低速常开，抑制累积
 // 35~75       : 50~70%  中速排风
 // >75         : 80~100% 全速
-// 回差：启动 35 / 停机 20，拉开 15 μg/m³
+// 回差：启动 35 / 停机 25，拉开 10 μg/m³
 #define PM_ON_THRESHOLD      35    // μg/m³，≥该值持续确认后启动
-#define PM_OFF_THRESHOLD     20    // μg/m³，≤该值持续保持后停机
+#define PM_OFF_THRESHOLD     25    // μg/m³，≤该值持续保持后停机
 #define PM_START_CONFIRM_MS  20000 // 达到启动阈值需连续保持时间（20s）
 #define PM_STOP_HOLD_MS      60000 // 低于停止阈值持续多久才降档停机（60s）
 #define PM_SAMPLE_AVG        5     // 滑动平均点数
@@ -94,7 +94,7 @@
 #define DUTY_MAP_HI_PM 300   // 达到该浓度输出 100%
 
 // 分级占空比（区间内线性插值）
-#define DUTY_BAND1_PM_LO    20
+#define DUTY_BAND1_PM_LO    25
 #define DUTY_BAND1_PM_HI    35
 #define DUTY_BAND1_DUTY_LO  30
 #define DUTY_BAND1_DUTY_HI  40
