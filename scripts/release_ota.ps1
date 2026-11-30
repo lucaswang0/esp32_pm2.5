@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 # ESP32 PM2.5 Fan - OTA Firmware Release Script
 #
 # Usage:
@@ -17,6 +17,25 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+# git 会把正常信息（如 "Switched to branch"、push 进度）写到 stderr，
+# 在 $ErrorActionPreference = "Stop" 下 PS 5.1 会把它当成终止错误直接中断脚本，
+# 所以统一用这个包装函数调用 git：失败时抛错，成功时返回输出行。
+function Invoke-Git {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $output = & git @args 2>&1
+        $code   = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+    $lines = @($output | ForEach-Object { "$_" })
+    if ($code -ne 0) {
+        throw ("git " + ($args -join " ") + " FAILED (exit=$code)`n" + ($lines -join "`n"))
+    }
+    return $lines
+}
 
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $ConfigFile  = Join-Path $ProjectRoot "include\config.h"
@@ -49,8 +68,11 @@ if (-not $SkipBuild) {
         exit 1
     }
     Push-Location $ProjectRoot
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"   # pio 会往 stderr 打日志，避免被当成终止错误
     & $PioExe run
     $exitCode = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
     Pop-Location
     if ($exitCode -ne 0) {
         Write-Error "Build FAILED (exit=$exitCode)"
@@ -79,7 +101,21 @@ if (Test-Path $binDest) { Remove-Item $binDest -Force }
 Copy-Item $BinFile $binDest
 
 # ---- 4. Generate version.json ----
-$downloadUrl = "$PagesUrl/firmware/$binName"
+# gh-pages 若配置了 CNAME（自定义域名），下载地址必须用该域名，
+# 否则设备会去访问国内不可达的 github.io
+$publicBase = $PagesUrl
+try {
+    Invoke-Git fetch origin gh-pages --quiet | Out-Null
+    $cname = (@(Invoke-Git show "origin/gh-pages:CNAME") | Select-Object -First 1)
+    if ($cname -and $cname.Trim()) {
+        $publicBase = "https://" + $cname.Trim()
+        Write-Host "    CNAME: $($cname.Trim())" -ForegroundColor Green
+    }
+} catch {
+    Write-Host "    未读到 gh-pages CNAME，使用默认地址 $PagesUrl" -ForegroundColor DarkYellow
+}
+
+$downloadUrl = "$publicBase/firmware/$binName"
 $json = @"
 {
   "version": "$Version",
@@ -101,7 +137,7 @@ Get-Content $jsonDest | ForEach-Object { Write-Host "    $_" }
 
 Write-Host ""
 Write-Host "==> Validation" -ForegroundColor Cyan
-Write-Host "    OTA_CHECK_URL -> $PagesUrl/firmware/version.json" -ForegroundColor Yellow
+Write-Host "    OTA_CHECK_URL -> $publicBase/firmware/version.json" -ForegroundColor Yellow
 Write-Host "    Firmware URL  -> $downloadUrl" -ForegroundColor Yellow
 
 # ---- 5. Auto push to gh-pages ----
@@ -110,56 +146,87 @@ if ($AutoPush) {
     Write-Host "==> Push to gh-pages branch ..." -ForegroundColor Cyan
 
     Push-Location $ProjectRoot
+    $wtDir   = Join-Path $env:TEMP ("esp32_pm25_gh_pages_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+    $wtReady = $false
+    try {
+        $curBranch = (@(Invoke-Git rev-parse --abbrev-ref HEAD) | Select-Object -First 1).Trim()
+        if ($curBranch -eq "gh-pages") {
+            throw "当前在 gh-pages 分支，请先 git checkout main 再发布"
+        }
 
-    $localBranch  = git branch --list "gh-pages" 2>$null
-    $remoteBranch = git ls-remote --heads origin "gh-pages" 2>$null
+        $remoteHeads = @(Invoke-Git ls-remote --heads origin gh-pages | Where-Object { $_.Trim() })
+        $hasRemote   = $remoteHeads.Count -gt 0
 
-    if ($localBranch -or $remoteBranch) {
-        git checkout gh-pages
-        git pull origin gh-pages 2>$null
+        # 用临时 worktree 发布：不改动当前分支和工作区（config.h 未提交也不会挡路）
+        if ($hasRemote) {
+            Invoke-Git fetch origin gh-pages | Out-Null
+            Invoke-Git worktree add --detach $wtDir origin/gh-pages | Out-Null
+        } else {
+            Invoke-Git worktree add --orphan -B gh-pages $wtDir | Out-Null
+        }
+        $wtReady = $true
 
-        $fwDir = Join-Path $ProjectRoot "firmware"
+        $fwDir = Join-Path $wtDir "firmware"
         New-Item -ItemType Directory -Force -Path $fwDir | Out-Null
-
-        $oldBins = Get-ChildItem -Path $fwDir -Filter "*.bin" -ErrorAction SilentlyContinue
-        if ($oldBins) { $oldBins | Remove-Item -Force }
+        Get-ChildItem -Path $fwDir -Filter "*.bin" -ErrorAction SilentlyContinue | Remove-Item -Force
 
         Copy-Item $binDest  $fwDir -Force
         Copy-Item $jsonDest $fwDir -Force
 
-        git add firmware/
-        git commit -m "OTA: release v$Version"
-        git push origin gh-pages
-        git checkout main
-    } else {
-        git checkout --orphan gh-pages
-        git reset
+        $indexHtml = Join-Path $wtDir "index.html"
+        if (-not (Test-Path $indexHtml)) {
+            '<!doctype html><title>ESP32 PM2.5 OTA</title><p>Firmware: <a href="firmware/">firmware/</a></p>' |
+                Set-Content -Path $indexHtml -Encoding UTF8
+        }
 
-        # orphan 分支会残留 main 的未跟踪文件，先清空工作区
-        git clean -fd
+        Push-Location $wtDir
+        try {
+            Invoke-Git add -A -f -- firmware index.html | Out-Null
+            $changes = @(Invoke-Git status --porcelain | Where-Object { $_.Trim() })
 
-        $fwDir = Join-Path $ProjectRoot "firmware"
-        New-Item -ItemType Directory -Force -Path $fwDir | Out-Null
-        Copy-Item $binDest  $fwDir -Force
-        Copy-Item $jsonDest $fwDir -Force
+            if ($changes.Count -eq 0) {
+                Write-Host "    gh-pages 上已是相同内容，无变更可提交" -ForegroundColor Yellow
+            } else {
+                Invoke-Git commit -m "OTA: release v$Version" | ForEach-Object { Write-Host "    $_" }
+                Invoke-Git push origin "HEAD:refs/heads/gh-pages" | ForEach-Object { Write-Host "    $_" }
 
-        '<!doctype html><title>ESP32 PM2.5 OTA</title><p>Firmware: <a href="firmware/">firmware/</a></p>' | Set-Content index.html
+                $headSha   = (@(Invoke-Git rev-parse HEAD) | Select-Object -First 1).Trim()
+                $remoteSha = (((@(Invoke-Git ls-remote origin gh-pages | Where-Object { $_.Trim() })[0]) -split '\s+')[0])
+                if ($remoteSha -ne $headSha) {
+                    throw "push 后远端 gh-pages ($remoteSha) 与本地提交 ($headSha) 不一致"
+                }
+                Write-Host "    远端 gh-pages 已更新: $remoteSha" -ForegroundColor Green
+            }
+        } finally {
+            Pop-Location
+        }
 
-        git add .
-        git commit -m "OTA: initial release v$Version"
-        git push -u origin gh-pages
-        git checkout main
+        # 修正历史遗留的本地 gh-pages（旧脚本可能把它建成了 main 的副本）
+        try {
+            Invoke-Git fetch origin gh-pages | Out-Null
+            Invoke-Git branch -f gh-pages origin/gh-pages | Out-Null
+        } catch {
+            Write-Host "    跳过本地 gh-pages 同步: $($_.Exception.Message)" -ForegroundColor DarkYellow
+        }
+    } finally {
+        if ($wtReady) {
+            try {
+                Invoke-Git worktree remove --force $wtDir | Out-Null
+            } catch {
+                Remove-Item $wtDir -Recurse -Force -ErrorAction SilentlyContinue
+                try { Invoke-Git worktree prune | Out-Null } catch { }
+            }
+        }
+        Pop-Location
     }
 
-    Pop-Location
     Write-Host "    OK - pushed to gh-pages" -ForegroundColor Green
-    Write-Host "    Pages URL: $PagesUrl" -ForegroundColor Green
+    Write-Host "    Public URL: $publicBase" -ForegroundColor Green
     Write-Host "    (Allow 1-2 min for Pages deploy)" -ForegroundColor Yellow
 } else {
     Write-Host ""
-    Write-Host "==> Manual push steps" -ForegroundColor Cyan
-    Write-Host "    Option 1: run .\scripts\release_ota.ps1 -AutoPush"
-    Write-Host "    Option 2: git checkout -b gh-pages; copy firmware/*; git push"
+    Write-Host "==> 未推送（缺少 -AutoPush）" -ForegroundColor Yellow
+    Write-Host "    运行: .\scripts\release_ota.ps1 -AutoPush"
 }
 
 Write-Host ""
