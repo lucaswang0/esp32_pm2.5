@@ -50,7 +50,7 @@
 // ===== OTA =====
 #define FIRMWARE_VERSION  "2026.11.30"
 // GitHub Pages version.json
-#define OTA_CHECK_URL     "https://lucaswang0.github.io/esp32_pm2.5/firmware/version.json"
+#define OTA_CHECK_URL     "https://pm.covid.dynv6.net/firmware/version.json"
 
 // ===== 执行器 =====
 // 两张关键原理图（2026-11-28 确认）：
