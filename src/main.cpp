@@ -75,22 +75,11 @@ static void relayWrite(bool on) {
   LogCapture::printf("[RELAY] 12V %s\n", on ? "ON" : "OFF");
 }
 
-static uint8_t mapRange(uint16_t pm, uint16_t lo, uint16_t hi, uint8_t dlo, uint8_t dhi) {
-  if (pm <= lo) return dlo;
-  if (pm >= hi) return dhi;
-  uint32_t span = (uint32_t)(dhi - dlo);
-  return (uint8_t)(dlo + span * (pm - lo) / (hi - lo));
-}
-
 static uint8_t dutyForPm(uint16_t pm) {
-  if (pm <= PM_OFF_THRESHOLD) return 0;
-  if (pm < DUTY_BAND1_PM_HI) {
-    return mapRange(pm, DUTY_BAND1_PM_LO, DUTY_BAND1_PM_HI, DUTY_BAND1_DUTY_LO, DUTY_BAND1_DUTY_HI);
-  }
-  if (pm < DUTY_BAND2_PM_HI) {
-    return mapRange(pm, DUTY_BAND2_PM_LO, DUTY_BAND2_PM_HI, DUTY_BAND2_DUTY_LO, DUTY_BAND2_DUTY_HI);
-  }
-  return mapRange(pm, DUTY_BAND3_PM_LO, DUTY_BAND3_PM_HI, DUTY_BAND3_DUTY_LO, DUTY_BAND3_DUTY_HI);
+  if (pm <= PM_ON_THRESHOLD) return DUTY_MIN_PCT;
+  if (pm >= DUTY_MAP_HI_PM) return DUTY_MAX_PCT;
+  uint32_t span = DUTY_MAX_PCT - DUTY_MIN_PCT;
+  return (uint8_t)(DUTY_MIN_PCT + span * (pm - PM_ON_THRESHOLD) / (DUTY_MAP_HI_PM - PM_ON_THRESHOLD));
 }
 
 static void resetAutoTimers() {
@@ -219,9 +208,8 @@ static void controlTask(uint32_t now) {
       break;
 
     case ST_ON:
+      fanSetDuty(dutyForPm(s_pmAvg));
       if (s_pmAvg <= PM_OFF_THRESHOLD) {
-        // 停机倒计时期间维持最低档，满 PM_STOP_HOLD_MS 才真正降档停机
-        fanSetDuty(DUTY_MIN_PCT);
         s_offAccum += dt;
         if (s_offAccum >= PM_STOP_HOLD_MS) {
           fanSetDuty(0);
@@ -232,7 +220,6 @@ static void controlTask(uint32_t now) {
         }
       } else {
         s_offAccum = 0;
-        fanSetDuty(dutyForPm(s_pmAvg));
       }
       break;
 
