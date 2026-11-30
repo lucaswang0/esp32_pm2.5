@@ -1,6 +1,8 @@
 #include "WiFiManager.h"
-#include <esp_log.h>
 #include "config.h"
+#if ENABLE_WIFI
+
+#include <esp_log.h>
 #include "esp_wifi.h"
 
 static const char* TAG = "WiFi";
@@ -53,6 +55,12 @@ void WiFiManager::onConnected() {
  _reconnectAttempts = 0;
  _reconnectWaitUntil = 0;
  _initialConnected = true;
+
+ // STA 连接成功后也启动 WebServer（日志 + OTA 路由），如果还没启动
+ if (!webServer) {
+  ESP_LOGI(TAG, "[WiFi] STA 已连上，启动后台 WebServer");
+  startWebServer();
+ }
 }
 
 void WiFiManager::maintainConnection() {
@@ -136,7 +144,7 @@ void WiFiManager::handleReconnect() {
  ESP_LOGI(TAG, "[WiFi] 断线重连 第 %d/%d 次", _reconnectAttempts, RECONNECT_RETRY_MAX);
 
  int idx = (_activeCredIndex >= 0 && _activeCredIndex < credentialCount) ? _activeCredIndex : 0;
- if (connectSavedIndex(idx, RECONNECT_RETRY_INTERVAL_MS)) {
+ if (connectSavedIndex(idx, WIFI_FAST_CONNECT_TIMEOUT_MS)) {
   ESP_LOGI(TAG, "[WiFi] 重连成功! IP: %s", WiFi.localIP().toString().c_str());
   onConnected();
  }
@@ -201,6 +209,12 @@ void WiFiManager::handleClient() {
 
 void WiFiManager::startAPMode() {
  if (apStarted) return;
+
+ // 日志页 SSE 流进行中时不能重建 WebServer（会 delete 正在使用的对象）
+ if (_sseActive) {
+  ESP_LOGW(TAG, "[SSE] 日志页打开中，忽略本次进入配网请求（关闭日志页后重试）");
+  return;
+ }
 
  configMode = false;
 
@@ -321,7 +335,7 @@ bool WiFiManager::autoConnect() {
  if (found < 0) {
   ESP_LOGW(TAG, "[WiFi] 扫描失败(%d)，逐个尝试已存凭据", found);
   for (int i = 0; i < credentialCount; i++) {
-   if (connectSavedIndex(i, WIFI_CONNECT_TIMEOUT_MS)) return true;
+   if (connectSavedIndex(i, WIFI_FAST_CONNECT_TIMEOUT_MS)) return true;
   }
   return false;
  }
@@ -357,7 +371,7 @@ bool WiFiManager::autoConnect() {
  for (int k = 0; k < visible; k++) {
   const int i = order[k];
   ESP_LOGI(TAG, "[WiFi] 尝试可见 SSID: %s (RSSI %d)", savedCredentials[i].ssid.c_str(), rssi[i]);
-  if (connectSavedIndex(i, WIFI_CONNECT_TIMEOUT_MS)) {
+  if (connectSavedIndex(i, WIFI_FAST_CONNECT_TIMEOUT_MS)) {
    ESP_LOGI(TAG, "\n[WiFi] Saved WiFi connected!");
    return true;
   }
@@ -402,6 +416,11 @@ void WiFiManager::startWebServer() {
  }
  webServer = new WebServer(80);
 
+ // ===== 核心路由（无论配网/STA 都需要） =====
+ webServer->on("/logs", HTTP_GET, [this]() { handleLogsJson(); });
+ webServer->on("/logs/stream", HTTP_GET, [this]() { handleLogsStream(); });
+
+ // ===== 配网门户路由 =====
  webServer->on("/", HTTP_GET, [this]() { handleRoot(); });
  webServer->on("/scan", HTTP_GET, [this]() { handleScan(); });
  webServer->on("/save", HTTP_POST, [this]() { handleSave(); });
@@ -413,6 +432,13 @@ void WiFiManager::startWebServer() {
 }
 
 void WiFiManager::handleRoot() {
+ // STA 已连接（非配网模式）→ 重定向到日志页
+ if (WiFi.status() == WL_CONNECTED && !configMode) {
+  webServer->sendHeader("Location", "/logs", true);
+  webServer->send(302, "text/html", "<a href='/logs'>日志查看</a>");
+  return;
+ }
+
  String html = R"HTML(
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -862,3 +888,108 @@ void WiFiManager::scanNetworks() {
  networksFound = WiFi.scanNetworks(false, false);
  scanComplete = true;
 }
+
+// ===== 日志 HTTP 接口 =====
+
+void WiFiManager::handleLogsJson() {
+ if (!webServer) return;
+
+ String logs = LogCapture::snapshot();
+ size_t avail = LogCapture::available();
+ uint32_t dropped = LogCapture::droppedBytes();
+
+ // 转义 JSON 字符串里的特殊字符
+ String escaped;
+ escaped.reserve(logs.length() + 32);
+ for (size_t i = 0; i < logs.length(); i++) {
+  char c = logs[i];
+  switch (c) {
+   case '"':  escaped += "\\\""; break;
+   case '\\': escaped += "\\\\"; break;
+   case '\n': escaped += "\\n";  break;
+   case '\r': escaped += "\\r";  break;
+   case '\t': escaped += "\\t";  break;
+   default:
+    if ((uint8_t)c < 0x20) {
+     char hex[8]; snprintf(hex, sizeof(hex), "\\u%04x", c);
+     escaped += hex;
+    } else {
+     escaped += c;
+    }
+  }
+ }
+
+ // JSON 响应：meta + content
+ String json = "{";
+ json += "\"available\":" + String(avail) + ",";
+ json += "\"dropped\":" + String(dropped) + ",";
+ json += "\"content\":\"" + escaped + "\"";
+ json += "}";
+
+ webServer->send(200, "application/json; charset=utf-8", json);
+}
+
+void WiFiManager::handleLogsStream() {
+ if (!webServer) return;
+
+ WiFiClient client = webServer->client();
+ if (!client) return;
+
+ client.println("HTTP/1.1 200 OK");
+ client.println("Content-Type: text/event-stream; charset=utf-8");
+ client.println("Cache-Control: no-cache, no-transform");
+ client.println("Connection: keep-alive");
+ client.println("Access-Control-Allow-Origin: *");
+ client.println();
+
+ ESP_LOGI(TAG, "[SSE] 客户端连接");
+
+ _sseActive = true;
+ uint32_t seq = 0;                  // 增量读取序号：0 = 首次发全量，之后只发新增
+ unsigned long lastSendMs = 0;
+ const unsigned long POLL_INTERVAL_MS = 500;
+
+ unsigned long loopStart = millis();
+ while (client.connected()) {
+  unsigned long now = millis();
+
+  // 5 分钟超时自动断开
+  if (now - loopStart > 300000) {
+   break;
+  }
+
+  if (now - lastSendMs >= POLL_INTERVAL_MS) {
+   lastSendMs = now;
+
+   String chunk = LogCapture::snapshotSince(seq);
+
+   if (chunk.length() > 0) {
+    // 只发送新增的日志内容，避免每次重复整个缓冲区
+    client.print("event: log\ndata: ");
+    for (size_t i = 0; i < chunk.length(); i++) {
+     char c = chunk[i];
+     if (c == '\n')      client.print("\\n");
+     else if (c == '\r') client.print("\\r");
+     else if (c == '\\') client.print("\\\\");
+     else client.write((uint8_t)c);
+    }
+    client.print("\n\n");
+   } else {
+    client.print(": keep-alive\n\n");
+   }
+
+   client.flush();
+  }
+
+  // SSE 长连接会阻塞 loop()：这里驱动应用任务，保证传感器/控制/日志继续运行
+  if (_streamIdleHook) {
+   _streamIdleHook();
+  }
+  delay(10);
+ }
+
+ _sseActive = false;
+ ESP_LOGI(TAG, "[SSE] 客户端断开");
+}
+
+#endif // ENABLE_WIFI

@@ -1,5 +1,7 @@
 #include "OtaManager.h"
 #include "config.h"
+#if ENABLE_WIFI
+
 #include <esp_log.h>
 
 static const char* TAG = "OTA";
@@ -214,3 +216,5 @@ int OtaManager::compareVersions(const String& a, const String& b) {
     if (a == b) return 0;
     return a > b ? 1 : -1;
 }
+
+#endif // ENABLE_WIFI

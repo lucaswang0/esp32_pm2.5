@@ -15,6 +15,7 @@ class Sy210 {
   uint16_t pm25() const;       // μg/m³
   uint32_t frameCount() const; // 有效帧累计
   uint32_t errorCount() const; // 校验失败累计
+  uint32_t rawCount() const;   // 原始字节累计（诊断用）
 
  private:
   bool feed(uint8_t b);
@@ -24,5 +25,6 @@ class Sy210 {
   uint16_t _pm25 = 0;
   uint32_t _frames = 0;
   uint32_t _errors = 0;
+  uint32_t _rawBytes = 0;
   uint32_t _lastMs = 0;
 };

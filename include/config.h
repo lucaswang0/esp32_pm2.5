@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // ===== ST7735S 128x128（LovyanGFX）=====
 #define PIN_TFT_SCLK 4
@@ -43,34 +43,69 @@
 #define TOUCH_LONG_MS        3000
 
 // ===== WiFi =====
+#define ENABLE_WIFI 1          // 0 = 禁用 WiFi / OTA / 配网门户（省电省资源）
+                               // 1 = 启用 STA 连接 + AP 配网 + OTA
 #define WIFI_TX_POWER_RAW 44   // 11.0 dBm
 
 // ===== OTA =====
-#define FIRMWARE_VERSION  "2026.11.23"
+#define FIRMWARE_VERSION  "2026.11.30"
 // GitHub Pages version.json
 #define OTA_CHECK_URL     "https://lucaswang0.github.io/esp32_pm2.5/firmware/version.json"
 
 // ===== 执行器 =====
-#define PIN_12V_SW   8    // 低电平触发继电器：LOW=12V 通，HIGH=断
-#define PIN_FAN_PWM  20   // 经 NPN/MOS 低边驱动，逻辑反相
-#define PIN_FAN_TACH 21   // 开漏输出，外部上拉到 3.3V
+// 两张关键原理图（2026-11-28 确认）：
+//
+// GPIO20 → 220Ω → Q2(SI2300) Gate, Source→GND, Drain→FAN_PWM
+//   GPIO20 HIGH → NMOS 导通 → FAN_PWM=LOW → 4线风扇低有效 PWM → 全速
+//   GPIO20 LOW  → NMOS 截止 → FAN_PWM=HIGH → 停转
+//   → INVERT=0，duty 100%→ledcWrite(maxd)=HIGH=全速 ✅
+//
+// GPIO8 → 10KΩ → Q1(SI2300) Gate, Source→GND, Drain→风扇负极（12V 开关）
+//   GPIO8 HIGH → NMOS 导通 → 风扇负极接 GND → 12V 通（需确认分压够不够）
+//   GPIO8 LOW  → NMOS 截止 → 风扇负极悬空 → 12V 断
+//   → relayWrite(on) = digitalWrite(8, HIGH) = 12V 开
+#define PIN_12V_SW   8
+#define PIN_FAN_PWM  20
+#define PIN_FAN_TACH 21
 
 #define FAN_PWM_CHANNEL 0
 #define FAN_PWM_FREQ    25000
 #define FAN_PWM_RES     10
-#define FAN_PWM_INVERT  1     // 1 = NPN 反相驱动；0 = 直连/非反相驱动
+#define FAN_PWM_INVERT  1     // 实测确认：PWM=HIGH（悬空）→ 全速；PWM=LOW（接地）→ 低速
+                              // 所以要全速 → NMOS 截止 → GPIO20=LOW → ledcWrite(0)
+                              //          停转 → NMOS 导通 → GPIO20=HIGH → ledcWrite(maxd)
+                              // INVERT=1 将 duty 100%→0, duty 0%→maxd，正好匹配
 #define FAN_PULSE_PER_REV 2   // 4 线风扇典型 2 脉冲/转
 
-// ===== 控制参数 =====
-#define PM_ON_THRESHOLD      75    // μg/m³，超过则启动
-#define PM_OFF_THRESHOLD     35    // μg/m³，低于该值开始计时停机
-#define PM_START_CONFIRM_MS  3000  // 超过启动阈值需连续保持时间
-#define PM_STOP_HOLD_MS      60000 // 低于停止阈值持续多久才断电
+// ===== 控制参数（羽粉场景分级）=====
+// <20         : 0%      停转
+// 20~35       : 30~40%  低速常开，抑制累积
+// 35~75       : 50~70%  中速排风
+// >75         : 80~100% 全速
+// 回差：启动 35 / 停机 20，拉开 15 μg/m³
+#define PM_ON_THRESHOLD      35    // μg/m³，≥该值持续确认后启动
+#define PM_OFF_THRESHOLD     20    // μg/m³，≤该值持续保持后停机
+#define PM_START_CONFIRM_MS  20000 // 达到启动阈值需连续保持时间（20s）
+#define PM_STOP_HOLD_MS      60000 // 低于停止阈值持续多久才降档停机（60s）
 #define PM_SAMPLE_AVG        5     // 滑动平均点数
 
-#define DUTY_MIN_PCT   30    // 4 线风扇低于约 30% 会停转
+#define DUTY_MIN_PCT   30    // 最低档（4 线风扇低于约 30% 会停转）
 #define DUTY_MAX_PCT   100
 #define DUTY_MAP_HI_PM 300   // 达到该浓度输出 100%
+
+// 分级占空比（区间内线性插值）
+#define DUTY_BAND1_PM_LO    20
+#define DUTY_BAND1_PM_HI    35
+#define DUTY_BAND1_DUTY_LO  30
+#define DUTY_BAND1_DUTY_HI  40
+#define DUTY_BAND2_PM_LO    35
+#define DUTY_BAND2_PM_HI    75
+#define DUTY_BAND2_DUTY_LO  50
+#define DUTY_BAND2_DUTY_HI  70
+#define DUTY_BAND3_PM_LO    75
+#define DUTY_BAND3_PM_HI    DUTY_MAP_HI_PM
+#define DUTY_BAND3_DUTY_LO  80
+#define DUTY_BAND3_DUTY_HI  DUTY_MAX_PCT
 
 #define WARMUP_MS             60000 // SY210 上电预热
 #define RELAY_OFF_DELAY_MS    3000  // 占空比归零后延时再断 12V

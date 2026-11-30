@@ -1,10 +1,15 @@
 #ifndef WIFI_MANAGER_H
 #define WIFI_MANAGER_H
 
+#include "config.h"
+#if ENABLE_WIFI
+
 #include <WiFi.h>
 #include <WebServer.h>
 #include <DNSServer.h>
 #include <Preferences.h>
+
+#include "LogCapture.h"
 
 #define MAX_WIFI_CREDENTIALS 5
 
@@ -47,6 +52,10 @@ public:
     WebServer* getWebServer() { return webServer; }
     void scanNetworks();
 
+    // SSE 长连接会阻塞 loop()（WebServer 单线程），通过该回调让应用任务继续运行
+    typedef void (*StreamIdleHook)();
+    void setStreamIdleHook(StreamIdleHook hook) { _streamIdleHook = hook; }
+
 private:
     void startWebServer();
     void stopWebServer();
@@ -58,6 +67,8 @@ private:
     void handleSave();
     void handleForget();
     void handleNotFound();
+    void handleLogsJson();
+    void handleLogsStream();
     void connectToWiFi(const char* ssid, const char* password, int timeoutMs);
     void handleSmartConfig();
     void startConfigMode();
@@ -88,6 +99,7 @@ private:
     static const unsigned long SMART_CONFIG_TIMEOUT_MS = 30 * 1000UL;
     static const unsigned long CONFIG_MODE_TIMEOUT_MS = 10 * 60 * 1000UL;
     static const unsigned long WIFI_CONNECT_TIMEOUT_MS = 20 * 1000UL;
+    static const unsigned long WIFI_FAST_CONNECT_TIMEOUT_MS = 5 * 1000UL;  // 首次/重连用短超时，避免阻塞
     unsigned long _configModeStartTime;
     bool _configDisabled;
 
@@ -99,6 +111,11 @@ private:
 
     bool _netReady;
     int _activeCredIndex;
+
+    StreamIdleHook _streamIdleHook = nullptr;
+    bool _sseActive = false;   // SSE 流进行中（此时禁止删除 webServer）
 };
+
+#endif // ENABLE_WIFI
 
 #endif

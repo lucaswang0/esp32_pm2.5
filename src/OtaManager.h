@@ -1,6 +1,9 @@
 #ifndef OTA_MANAGER_H
 #define OTA_MANAGER_H
 
+#include "config.h"
+#if ENABLE_WIFI
+
 #include <Arduino.h>
 #include <WebServer.h>
 #include <Update.h>
@@ -29,5 +32,7 @@ private:
     static String extractField(const String& json, const String& key);
     int compareVersions(const String& a, const String& b);
 };
+
+#endif // ENABLE_WIFI
 
 #endif
