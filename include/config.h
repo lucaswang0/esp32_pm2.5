@@ -15,7 +15,8 @@
 // 显存偏移：画面整体偏移/边缘残缺时改为 2 / 1（或 0 / 0）再试
 #define TFT_COL_OFFSET 0
 #define TFT_ROW_OFFSET 0
-#define TFT_ROTATION   2
+// 取值`0` 到`3` ，对应 0°、90°、180°、270°，每加 1 顺时针旋转 90°，同时宽高会互换
+#define TFT_ROTATION   0
 #define TFT_INVERT     0     // 颜色反相时改为 1
 #define TFT_SPI_HZ     40000000
 
@@ -48,7 +49,7 @@
 #define WIFI_TX_POWER_RAW 44   // 11.0 dBm
 
 // ===== OTA =====
-#define FIRMWARE_VERSION  "2026.12.01"
+#define FIRMWARE_VERSION  "2026.12.02"
 // GitHub Pages version.json
 #define OTA_CHECK_URL     "https://pm.covid.dynv6.net/firmware/version.json"
 
@@ -85,7 +86,7 @@
 // 回差：启动 35 / 停机 25，拉开 10 μg/m³
 #define PM_ON_THRESHOLD      35    // μg/m³，≥该值持续确认后启动
 #define PM_OFF_THRESHOLD     25    // μg/m³，≤该值持续保持后停机
-#define PM_START_CONFIRM_MS  20000 // 达到启动阈值需连续保持时间（20s）
+#define PM_START_CONFIRM_MS  10000 // 达到启动阈值需连续保持时间（20s）
 #define PM_STOP_HOLD_MS      60000 // 低于停止阈值持续多久才降档停机（60s）
 #define PM_SAMPLE_AVG        5     // 滑动平均点数
 

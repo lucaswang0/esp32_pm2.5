@@ -964,14 +964,14 @@ void WiFiManager::handleLogsStream() {
    String chunk = LogCapture::snapshotSince(seq);
 
    if (chunk.length() > 0) {
-    // 只发送新增的日志内容，避免每次重复整个缓冲区
+    // SSE 规范：data 字段不能含真实换行。
+    // 每行日志各发一个 data: 行，客户端（EventSource）会自动用 \n 拼接。
     client.print("event: log\ndata: ");
     for (size_t i = 0; i < chunk.length(); i++) {
      char c = chunk[i];
-     if (c == '\n')      client.print("\\n");
-     else if (c == '\r') client.print("\\r");
-     else if (c == '\\') client.print("\\\\");
-     else client.write((uint8_t)c);
+     if (c == '\r') continue;              // 忽略 CR，只按 LF 分行
+     if (c == '\n') client.print("\ndata: ");
+     else           client.write((uint8_t)c);
     }
     client.print("\n\n");
    } else {

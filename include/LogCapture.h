@@ -12,7 +12,7 @@
 // 这样完全避开了 FreeRTOS 多任务抢占导致的 portMUX 死锁问题。
 class LogCapture {
 public:
-    static constexpr size_t BUFFER_SIZE = 8 * 1024;
+    static constexpr size_t BUFFER_SIZE = 4 * 1024;
 
     static void begin();
     static void append(const char* data, size_t len);

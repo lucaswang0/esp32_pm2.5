@@ -102,14 +102,33 @@ ESP_LOGI(TAG, "[WiFi] 断线重连 第 %d 次", n);
 curl -N http://<设备IP>/logs/stream
 ```
 
-SSE 输出格式：
+网页里用 EventSource 接收（`e.data` 已自动拼好换行）：
+
+```html
+<pre id="log" style="white-space:pre-wrap"></pre>
+<script>
+  const el = document.getElementById('log');
+  const es = new EventSource('/logs/stream');
+  es.addEventListener('log', e => {
+    el.textContent += e.data + '\n';
+  });
+  // 5 分钟服务端主动断流，浏览器会自动重连，无需处理
+</script>
+```
+
+SSE 输出格式（每条日志占一个 `data:` 行，客户端自动拼接换行）：
 
 ```
 event: log
-data: [LOG] PM=24(avg=23) T=18.7 H=42 duty=0 rpm=0 12V=OFF mode=AUTO\n
+data: [FAN TACH] p=0 lv=0 dt=4757ms rpm=0
+data: [LOG] PM=25(avg=24) T=20.5 H=60 duty=0 rpm=0 12V=OFF mode=AUTO
 
 : keep-alive
 ```
+
+注意：`data:` 字段内不能出现真实换行，因此多行日志会用多个 `data:` 行发送，
+而不是转义成 `\n` 字符串。若在服务端把换行转义成字面量 `\n`，
+浏览器和 curl 里看到的就都是反斜杠而不是换行。
 
 - 无新日志时每 500ms 发一次 `: keep-alive`
 - 单次连接最长 5 分钟，之后自动断开（浏览器 EventSource 会自动重连）
@@ -135,4 +154,5 @@ data: [LOG] PM=24(avg=23) T=18.7 H=42 duty=0 rpm=0 12V=OFF mode=AUTO\n
 | 日志停在某个时刻不动 | 是否有阻塞操作占住 `loop()`；检查 SSE 是否在跑 |
 | `dropped` 持续增长 | 缓冲被覆盖，降低日志频率或增大 `BUFFER_SIZE` |
 | SSE 只有 `keep-alive` | 没有新日志写入；确认 `logTask()` 在运行 |
-| 串口正常但网页乱码 | 日志内容里的 `\n` 换行处理，或编码不是 UTF-8 |
+| 串口正常但网页乱码 | 日志编码需为 UTF-8；源文件不要带 BOM |
+| SSE 里显示字面量 `\n` | 服务端不要转义换行，应按行拆成多个 `data:` 行 |

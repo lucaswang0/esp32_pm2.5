@@ -38,7 +38,7 @@ void LogCapture::begin() {
     // 第一条标记 — 在 loop 任务里写，安全
     writePlain("=== 日志捕获已启用 (hook=", 25);
     writePlain(s_originalVprintf ? "ON" : "OFF", 2);
-    writePlain(" ring=8KB) ===\n", 15);
+    writePlain(" ring=4KB) ===\n", 15);
     s_writes++;
 }
 
