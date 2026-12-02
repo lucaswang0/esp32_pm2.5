@@ -4,14 +4,16 @@
 
 ## 功能
 
-- PM2.5 浓度滑动平均（5 点），超阈值延时确认后启动风扇
+- PM2.5 浓度滑动平均（5 点），超阈值延时 5s 确认后启动风扇
 - 浓度越高占空比越高（30% ~ 100%），低于阈值并持续一段时间后先停转、再断 12V
 - 开机预热 60s，预热期内或传感器数据失效时强制停机
 - 触摸按键三档触发（见下方"操作"）
 - 风扇堵转检测（占空比高但无转速）并在串口报警
 - WiFi 自动连接（多凭据 + RSSI 排序）、Captive Portal 配网、断线退避重连
 - **自动 OTA 升级**：开机 30s 后检查 GitHub Pages version.json，每 12 小时再查一次
-- **手动 OTA 升级**：长按 3s 进配网门户 → 手机浏览器访问设备 IP → 上传固件
+- **手动 OTA 升级**：
+  - 长按 3s 进配网门户 → 手机浏览器访问设备 IP → 上传固件
+  - 正常运行时直接 POST 固件到 `/update`（见下方命令）
 - 串口每秒输出运行状态（PM / T / H / 风扇 / WiFi / 固件版本）
 
 ## 硬件接线
@@ -36,11 +38,20 @@
 | --- | --- | --- |
 | 短按 | < 300ms | AUTO ↔ 手动全速 |
 | 中按 | 500ms ~ 3s | 手动全速 ↔ 手动停机 |
-| 长按 | ≥ 3s | 进入配网 / OTA 门户（AP 模式，SSID `esp32-xxxx`） |
+| 长按 | ≥ 3s | 进入配网门户（AP 模式，SSID `esp32-xxxx`） |
 
-进入配网门户后，手机连 `esp32-xxxx` → 打开浏览器自动弹出配置页 → 填写 Wi-Fi SSID/密码 → 保存 → 设备重启联网。
+进入配网门户后，手机连 `esp32-xxxx` → 浏览器自动弹出配置页 → 填写 Wi-Fi SSID/密码 → 保存 → 设备重启联网。
 
-联网后设备 IP 可在路由器或串口日志中查看。访问 `http://<设备IP>/` 可再次进入配网 + 手动 OTA 升级页。
+**URL 路由说明**：
+
+| 路径 | 正常运行时（STA） | 配网门户（AP） |
+| --- | --- | --- |
+| `/` | 302 跳到 `/logs` | 配网 + 手动 OTA 页面 |
+| `/logs` | 日志实时流（SSE） | 不可用 |
+| `/version` | 返回 `FIRMWARE_VERSION` | 同左 |
+| `/update` | 手动 OTA 固件上传 | 同左 |
+
+联网后设备 IP 可在路由器或串口日志中查看。
 
 ## 构建与烧录
 
@@ -80,8 +91,8 @@ pio run -t upload
 - `PM_START_CONFIRM_MS` / `PM_STOP_HOLD_MS`：启动确认与停机保持时间
 - `DUTY_MIN_PCT` / `DUTY_MAX_PCT` / `DUTY_MAP_HI_PM`：占空比映射
 - `WARMUP_MS`：传感器上电预热时间
-- `FIRMWARE_VERSION`：固件版本号（日期格式 YYYY.MM.DD，OTA 自动对比用）
-- `OTA_CHECK_URL`：GitHub Pages version.json 地址
+- `FIRMWARE_VERSION`：固件版本号（日期格式 YYYY.MM.DD，OTA 自动对比用，**必须严格递增**）
+- `OTA_CHECK_URL`：GitHub Pages version.json 地址（若 Pages 配置了 CNAME，必须写 CNAME 域名）
 
 ## OTA 升级
 
@@ -91,9 +102,25 @@ pio run -t upload
 
 ### 手动
 
+**方式 1：配网门户上传**
+
 1. 长按触摸键 3s 进入配网门户
 2. 手机连 `esp32-xxxx` → 浏览器自动弹出配置页
 3. 底部"固件升级"区域选择 `.bin` 文件 → 上传
+
+**方式 2：HTTP POST（正常运行时）**
+
+```powershell
+# 先查当前版本
+curl.exe http://<设备IP>/version
+
+# 推送固件（字段名固定为 update）
+curl.exe -F "update=@.pio\build\esp32c3-supermini\firmware.bin" http://<设备IP>/update
+```
+
+成功返回 `OK - rebooting`，设备 1.5s 后自动重启。
+
+> 手动 OTA 使用未知大小写入（`Update.begin(UPDATE_SIZE_UNKNOWN)`），适配 WebServer 上传阶段 `totalSize` 为 0 的特性；无进度查询接口。
 
 ### 发布新版本
 
@@ -104,13 +131,13 @@ pio run -t upload
 .\scripts\release_ota.ps1 -AutoPush
 ```
 
-脚本会自动：编译 → 生成 bin + version.json → push 到 `gh-pages` 分支。
+脚本会自动：编译 → 生成 bin + version.json → push 到 `gh-pages` 分支（走临时 worktree，不污染主分支）。
 
 **方式 B：GitHub Actions（打 tag）**
 
 ```powershell
-git tag v20261124
-git push origin v20261124
+git tag v20261204
+git push origin v20261204
 ```
 
 Actions 自动编译 → 部署到 GitHub Pages → 上传 bin 到 Releases。
@@ -119,10 +146,10 @@ Actions 自动编译 → 部署到 GitHub Pages → 上传 bin 到 Releases。
 
 ```json
 {
-  "version": "2026.11.23",
-  "url": "https://lucaswang0.github.io/esp32_pm2.5/firmware/pm2_fan_v2026.11.23.bin",
-  "size": 1159456,
-  "build_time": "2026-11-23 16:28:28"
+  "version": "2026.12.04",
+  "url": "https://pm.covid.dynv6.net/firmware/pm2_fan_v2026.12.04.bin",
+  "size": 1168224,
+  "build_time": "2026-12-02 16:04:37"
 }
 ```
 
@@ -148,13 +175,13 @@ Flash 4MB，双 OTA 分区为固件在线升级预留。OTA 失败自动回退�
 include/config.h      引脚、阈值、版本号、OTA URL
 partitions.csv        双 OTA 分区表
 src/main.cpp          主循环、模式状态机、触摸三档、WiFi/OTA 调度
-src/WiFiManager.*     配网：多凭据、Captive Portal、DNS 劫持、断线重连
-src/OtaManager.*      OTA：自动升级(HTTP) + 手动升级(multipart 上传)
+src/WiFiManager.*     配网：多凭据、Captive Portal、DNS 劫持、断线重连、WebServer 重建钩子
+src/OtaManager.*      OTA：自动升级(HTTP) + 手动升级(multipart 上传，UPDATE_SIZE_UNKNOWN)
 src/sy210.*           SY210 粉尘传感器驱动
 src/fan.*             PWM 调速与转速测量
 src/ui.*              状态数据结构与界面刷新
 src/Display.*         LovyanGFX 显示封装
-scripts/release_ota.ps1  一键编译 + 生成 OTA 固件 + 推 gh-pages
+scripts/release_ota.ps1  一键编译 + 生成 OTA 固件 + 推 gh-pages（CNAME 自动检测）
 .github/workflows/ota_release.yml  GitHub Actions 自动发布（tag 触发）
 ```
 

@@ -429,6 +429,11 @@ void WiFiManager::startWebServer() {
 
  webServer->begin();
  ESP_LOGI(TAG, "Web server started");
+
+ // 重建后重新挂载外部路由（OTA），否则配网门户会丢掉 /version、/update
+ if (_webServerHook) {
+  _webServerHook(webServer);
+ }
 }
 
 void WiFiManager::handleRoot() {

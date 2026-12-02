@@ -31,7 +31,9 @@ void OtaManager::handleUpdate() {
 
     if (up.status == UPLOAD_FILE_START) {
         ESP_LOGI(TAG, "[手动OTA] 开始上传: %s (%u bytes)", up.filename.c_str(), up.totalSize);
-        if (!Update.begin(up.totalSize)) {
+        // WebServer 在 UPLOAD_FILE_START 阶段 totalSize 恒为 0（边收边累加），
+        // 传 0 给 Update.begin 会报 Bad Size Given，必须用未知大小
+        if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
             Update.printError(Serial);
         }
         _busy = true;

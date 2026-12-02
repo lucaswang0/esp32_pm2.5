@@ -56,6 +56,10 @@ public:
     typedef void (*StreamIdleHook)();
     void setStreamIdleHook(StreamIdleHook hook) { _streamIdleHook = hook; }
 
+    // WebServer 每次重建后回调，用于重新挂载外部路由（如 OTA）
+    typedef void (*WebServerHook)(WebServer*);
+    void setWebServerHook(WebServerHook hook) { _webServerHook = hook; }
+
 private:
     void startWebServer();
     void stopWebServer();
@@ -113,6 +117,7 @@ private:
     int _activeCredIndex;
 
     StreamIdleHook _streamIdleHook = nullptr;
+    WebServerHook _webServerHook = nullptr;
     bool _sseActive = false;   // SSE 流进行中（此时禁止删除 webServer）
 };
 

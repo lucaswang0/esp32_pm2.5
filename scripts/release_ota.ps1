@@ -175,7 +175,7 @@ if ($AutoPush) {
 
         $indexHtml = Join-Path $wtDir "index.html"
         if (-not (Test-Path $indexHtml)) {
-            '<!doctype html><title>ESP32 PM2.5 OTA</title><p>Firmware: <a href="firmware/">firmware/</a></p>' |
+            '<!doctype html><title>ESP32 PM2.5 OTA</title><p>Firmware: <a href="firmware/">firmware/</a></p><p>Version: <a href="firmware/version.json">version.json</a></p>' |
                 Set-Content -Path $indexHtml -Encoding UTF8
         }
 

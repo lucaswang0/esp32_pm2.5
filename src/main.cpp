@@ -35,6 +35,11 @@ static OtaManager otaManager;
 static bool s_wifiInitDone = false;
 static bool s_wifiStartPending = true;   // loop 首次跑起来后再触发 WiFi 连接
 static uint32_t s_wifiStartDelayMs = 2000;  // 屏幕先亮 2 秒再开始联网
+
+// WebServer 重建（如长按进配网）后重新挂载 OTA 路由
+static void registerOtaRoutes(WebServer* server) {
+  otaManager.begin(server);
+}
 #endif
 
 // ===== 数据 =====
@@ -394,8 +399,8 @@ void setup() {
   // 日志页 SSE 长连接会阻塞 loop()，注册空闲回调让应用任务继续运行
   wifiManager.setStreamIdleHook(streamIdleTask);
 
-  // OTA 先注册（WiFiManager WebServer 可能还没创建，会在首次 startConfigPortal 时注册）
-  otaManager.begin(wifiManager.getWebServer());
+  // OTA 路由通过 WebServer 钩子注册：无论 WebServer 何时创建/重建都会挂上
+  wifiManager.setWebServerHook(registerOtaRoutes);
 
   s_wifiInitDone = true;  // 提前置位，让 loop() 先跑起来画 UI
   // wifiManager.connect() 将在 loop() 延迟触发，避免阻塞屏幕显示
@@ -432,11 +437,6 @@ void loop() {
     ESP_LOGI(TAG, "[SYS] 开始后台 WiFi 连接...");
     LogCapture::printf("[SYS] 开始后台 WiFi 连接...\n");
     bool wifiOk = wifiManager.connect();
-
-    if (wifiManager.getWebServer()) {
-      ESP_LOGI(TAG, "[SYS] 注册 OTA 路由");
-      otaManager.begin(wifiManager.getWebServer());
-    }
 
     ESP_LOGI(TAG, "[SYS] WiFi=%s IP=%s",
              wifiOk ? "已连接" : (wifiManager.isAPStarted() ? "配网门户" : "未连接"),

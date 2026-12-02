@@ -49,7 +49,7 @@
 #define WIFI_TX_POWER_RAW 44   // 11.0 dBm
 
 // ===== OTA =====
-#define FIRMWARE_VERSION  "2026.12.02"
+#define FIRMWARE_VERSION  "2026.12.04"
 // GitHub Pages version.json
 #define OTA_CHECK_URL     "https://pm.covid.dynv6.net/firmware/version.json"
 
@@ -86,7 +86,7 @@
 // 回差：启动 35 / 停机 25，拉开 10 μg/m³
 #define PM_ON_THRESHOLD      35    // μg/m³，≥该值持续确认后启动
 #define PM_OFF_THRESHOLD     25    // μg/m³，≤该值持续保持后停机
-#define PM_START_CONFIRM_MS  10000 // 达到启动阈值需连续保持时间（20s）
+#define PM_START_CONFIRM_MS  5000 // 达到启动阈值需连续保持时间（5s）
 #define PM_STOP_HOLD_MS      60000 // 低于停止阈值持续多久才降档停机（60s）
 #define PM_SAMPLE_AVG        5     // 滑动平均点数
 
