@@ -80,11 +80,23 @@ static void relayWrite(bool on) {
   LogCapture::printf("[RELAY] 12V %s\n", on ? "ON" : "OFF");
 }
 
+// 区间内线性插值，超出区间取端点值
+static uint8_t lerpDuty(uint16_t pm, uint16_t pmLo, uint16_t pmHi, uint8_t dutyLo, uint8_t dutyHi) {
+  if (pm <= pmLo) return dutyLo;
+  if (pm >= pmHi) return dutyHi;
+  return (uint8_t)(dutyLo + (uint32_t)(dutyHi - dutyLo) * (pm - pmLo) / (pmHi - pmLo));
+}
+
+// <25: 0% ｜ 25~35: 30→40% ｜ 35~75: 50→70% ｜ 75~300: 80→100%
 static uint8_t dutyForPm(uint16_t pm) {
-  if (pm <= PM_ON_THRESHOLD) return DUTY_MIN_PCT;
-  if (pm >= DUTY_MAP_HI_PM) return DUTY_MAX_PCT;
-  uint32_t span = DUTY_MAX_PCT - DUTY_MIN_PCT;
-  return (uint8_t)(DUTY_MIN_PCT + span * (pm - PM_ON_THRESHOLD) / (DUTY_MAP_HI_PM - PM_ON_THRESHOLD));
+  if (pm < DUTY_BAND1_PM_LO) return 0;
+  if (pm < DUTY_BAND1_PM_HI) {
+    return lerpDuty(pm, DUTY_BAND1_PM_LO, DUTY_BAND1_PM_HI, DUTY_BAND1_DUTY_LO, DUTY_BAND1_DUTY_HI);
+  }
+  if (pm < DUTY_BAND2_PM_HI) {
+    return lerpDuty(pm, DUTY_BAND2_PM_LO, DUTY_BAND2_PM_HI, DUTY_BAND2_DUTY_LO, DUTY_BAND2_DUTY_HI);
+  }
+  return lerpDuty(pm, DUTY_BAND3_PM_LO, DUTY_BAND3_PM_HI, DUTY_BAND3_DUTY_LO, DUTY_BAND3_DUTY_HI);
 }
 
 static void resetAutoTimers() {

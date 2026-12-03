@@ -49,7 +49,7 @@
 #define WIFI_TX_POWER_RAW 44   // 11.0 dBm
 
 // ===== OTA =====
-#define FIRMWARE_VERSION  "2026.12.04"
+#define FIRMWARE_VERSION  "2026.12.05"
 // GitHub Pages version.json
 #define OTA_CHECK_URL     "https://pm.covid.dynv6.net/firmware/version.json"
 

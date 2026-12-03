@@ -5,7 +5,8 @@
 ## 功能
 
 - PM2.5 浓度滑动平均（5 点），超阈值延时 5s 确认后启动风扇
-- 浓度越高占空比越高（30% ~ 100%），低于阈值并持续一段时间后先停转、再断 12V
+- 三段式占空比分级（区间内线性插值）：< 25 停转｜25~35 → 30%~40%｜35~75 → 50%~70%｜75~300 → 80%~100%
+- 低于停止阈值并持续 60s 后先停转、再断 12V
 - 开机预热 60s，预热期内或传感器数据失效时强制停机
 - 触摸按键三档触发（见下方"操作"）
 - 风扇堵转检测（占空比高但无转速）并在串口报警
@@ -76,12 +77,16 @@ pio device monitor
 
 ### 首次烧录（含分区表变更）
 
-分区表改成了双 OTA 分区（`ota_0` + `ota_1` 各 1.9MB），首次烧录前必须擦除 flash：
+分区表为双 OTA 布局（`ota_0` + `ota_1` 各 1.9MB），并包含 OTA 必需的状态分区 **`otadata`**（`0xE000`，8KB）。
+
+> ⚠️ 分区表里缺少 `otadata` 时，手动/自动 OTA 会在上传完成后报 `Could Not Activate The Firmware`。
+> 分区表无法通过 OTA 自身修改，从旧分区表升级时必须用 USB 串口烧录一次：
 
 ```powershell
-pio run -t erase
 pio run -t upload
 ```
+
+如需彻底重置（清空 Wi-Fi 凭据等），先执行 `pio run -t erase`。完成这一次串口烧录后，后续升级即可完全走 `/update` 在线完成。
 
 ## 控制参数
 
@@ -89,7 +94,7 @@ pio run -t upload
 
 - `PM_ON_THRESHOLD` / `PM_OFF_THRESHOLD`：启动 / 停止浓度阈值（μg/m³）
 - `PM_START_CONFIRM_MS` / `PM_STOP_HOLD_MS`：启动确认与停机保持时间
-- `DUTY_MIN_PCT` / `DUTY_MAX_PCT` / `DUTY_MAP_HI_PM`：占空比映射
+- `DUTY_BAND1/2/3_PM_LO/HI` 与 `DUTY_BAND1/2/3_DUTY_LO/HI`：三段式占空比分级（区间内线性插值）
 - `WARMUP_MS`：传感器上电预热时间
 - `FIRMWARE_VERSION`：固件版本号（日期格式 YYYY.MM.DD，OTA 自动对比用，**必须严格递增**）
 - `OTA_CHECK_URL`：GitHub Pages version.json 地址（若 Pages 配置了 CNAME，必须写 CNAME 域名）
@@ -146,10 +151,10 @@ Actions 自动编译 → 部署到 GitHub Pages → 上传 bin 到 Releases。
 
 ```json
 {
-  "version": "2026.12.04",
-  "url": "https://pm.covid.dynv6.net/firmware/pm2_fan_v2026.12.04.bin",
-  "size": 1168224,
-  "build_time": "2026-12-02 16:04:37"
+  "version": "2026.12.05",
+  "url": "https://pm.covid.dynv6.net/firmware/pm2_fan_v2026.12.05.bin",
+  "size": 1168688,
+  "build_time": "2026-12-03 20:30:00"
 }
 ```
 
@@ -162,7 +167,7 @@ Actions 自动编译 → 部署到 GitHub Pages → 上传 bin 到 Releases。
 | 分区 | 偏移 | 大小 | 说明 |
 | --- | --- | --- | --- |
 | nvs | 0x9000 | 20KB | Wi-Fi 凭据等 |
-| coredump | 0xE000 | 8KB | 崩溃信息 |
+| otadata | 0xE000 | 8KB | OTA 启动选择（必需，缺失会导致 OTA 无法激活） |
 | ota_0 | 0x10000 | 1.9MB | App slot A |
 | ota_1 | 0x200000 | 1.9MB | App slot B |
 | spiffs | 0x3F0000 | 64KB | 文件系统 |
@@ -173,7 +178,7 @@ Flash 4MB，双 OTA 分区为固件在线升级预留。OTA 失败自动回退�
 
 ```
 include/config.h      引脚、阈值、版本号、OTA URL
-partitions.csv        双 OTA 分区表
+partitions.csv        双 OTA + otadata 分区表
 src/main.cpp          主循环、模式状态机、触摸三档、WiFi/OTA 调度
 src/WiFiManager.*     配网：多凭据、Captive Portal、DNS 劫持、断线重连、WebServer 重建钩子
 src/OtaManager.*      OTA：自动升级(HTTP) + 手动升级(multipart 上传，UPDATE_SIZE_UNKNOWN)
