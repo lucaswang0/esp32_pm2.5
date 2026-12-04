@@ -48,6 +48,14 @@
                                // 1 = 启用 STA 连接 + AP 配网 + OTA
 #define WIFI_TX_POWER_RAW 44   // 11.0 dBm
 
+// ===== MQTT =====
+// broker 地址：可填 IP 或 xxx.local（.local 通过局域网 mDNS 解析）
+// 留空 MQTT_SERVER 则不启用 MQTT
+#define MQTT_SERVER  "192.168.22.88"          // 例: "192.168.1.10" 或 "mqtt.local"
+#define MQTT_PORT    1883
+#define MQTT_USER    "admin"          // 留空 = 匿名连接
+#define MQTT_PASS    "lwei2HRTINQz"
+
 // ===== OTA =====
 #define FIRMWARE_VERSION  "2026.12.05"
 // GitHub Pages version.json

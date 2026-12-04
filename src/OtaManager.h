@@ -13,14 +13,14 @@ class OtaManager {
 public:
     OtaManager();
     void begin(WebServer* server);
-    void checkAndUpdate();
+    bool checkAndUpdate();
     void maintain();
     bool isBusy() const { return _busy; }
 
 private:
     WebServer* _server;
     bool _busy;
-    unsigned long _lastCheckMs;
+    unsigned long _nextCheckMs;
     int _httpProgress;
 
     void handleUpdate();

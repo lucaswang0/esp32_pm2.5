@@ -6,8 +6,9 @@
 
 static const char* TAG = "OTA";
 static const unsigned long OTA_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000UL;  // 12 小时
+static const unsigned long OTA_RETRY_INTERVAL_MS = 5 * 60 * 1000UL;        // 失败后 5 分钟重试
 
-OtaManager::OtaManager() : _server(nullptr), _busy(false), _lastCheckMs(0), _httpProgress(0) {}
+OtaManager::OtaManager() : _server(nullptr), _busy(false), _nextCheckMs(0), _httpProgress(0) {}
 
 void OtaManager::begin(WebServer* server) {
     _server = server;
@@ -71,27 +72,34 @@ void OtaManager::handleUpdateEnd() {
 
 void OtaManager::maintain() {
     if (_busy) return;
+
     unsigned long now = millis();
-    if (_lastCheckMs == 0) {
+    if (_nextCheckMs == 0) {
         // 开机后首次检查：延迟 30s 等 WiFi 稳定
-        _lastCheckMs = now + 30000 - OTA_CHECK_INTERVAL_MS;
+        _nextCheckMs = now + 30000;
     }
-    if (now - _lastCheckMs >= OTA_CHECK_INTERVAL_MS) {
-        _lastCheckMs = now;
-        checkAndUpdate();
-    }
+    if ((long)(now - _nextCheckMs) < 0) return;
+
+    bool ok = checkAndUpdate();
+
+    // 检查成功（含无新版本）→ 12 小时后；WiFi 未就绪或网络失败 → 5 分钟后重试
+    unsigned long interval = ok ? OTA_CHECK_INTERVAL_MS : OTA_RETRY_INTERVAL_MS;
+    _nextCheckMs = millis() + interval;
 }
 
-void OtaManager::checkAndUpdate() {
-    if (_busy) return;
-    if (!WiFi.isConnected()) return;
+bool OtaManager::checkAndUpdate() {
+    if (_busy) return false;
+    if (!WiFi.isConnected()) {
+        ESP_LOGW(TAG, "[自动OTA] WiFi 未连接，稍后重试");
+        return false;
+    }
 
     ESP_LOGI(TAG, "[自动OTA] 检查更新: %s", OTA_CHECK_URL);
 
     String json = httpGetString(OTA_CHECK_URL);
     if (json.length() == 0) {
-        ESP_LOGW(TAG, "[自动OTA] 获取 version.json 失败");
-        return;
+        ESP_LOGW(TAG, "[自动OTA] 获取 version.json 失败，稍后重试");
+        return false;
     }
 
     String newVer = extractField(json, "version");
@@ -99,7 +107,7 @@ void OtaManager::checkAndUpdate() {
 
     if (newVer.length() == 0 || binUrl.length() == 0) {
         ESP_LOGW(TAG, "[自动OTA] version.json 字段缺失: %s", json.c_str());
-        return;
+        return false;
     }
 
     ESP_LOGI(TAG, "[自动OTA] 远程版本: %s, 当前: %s", newVer.c_str(), FIRMWARE_VERSION);
@@ -107,17 +115,18 @@ void OtaManager::checkAndUpdate() {
     int cmp = compareVersions(newVer, FIRMWARE_VERSION);
     if (cmp <= 0) {
         ESP_LOGI(TAG, "[自动OTA] 已是最新或相同版本，跳过");
-        return;
+        return true;
     }
 
     ESP_LOGW(TAG, "[自动OTA] 发现新版本 %s -> 开始下载 %s", newVer.c_str(), binUrl.c_str());
     _busy = true;
-    doAutoUpdate(binUrl);
+    return doAutoUpdate(binUrl);
 }
 
 bool OtaManager::doAutoUpdate(const String& binUrl) {
     HTTPClient http;
     http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+    http.setTimeout(15000);
 
     if (!http.begin(binUrl)) {
         ESP_LOGE(TAG, "[自动OTA] 无法打开: %s", binUrl.c_str());
@@ -134,6 +143,12 @@ bool OtaManager::doAutoUpdate(const String& binUrl) {
     }
 
     int totalSize = http.getSize();
+    if (totalSize <= 0) {
+        ESP_LOGE(TAG, "[自动OTA] 缺少 Content-Length，放弃本次升级");
+        http.end();
+        _busy = false;
+        return false;
+    }
     WiFiClient* stream = http.getStreamPtr();
 
     ESP_LOGI(TAG, "[自动OTA] 固件大小: %d bytes, 开始刷写", totalSize);
@@ -148,20 +163,40 @@ bool OtaManager::doAutoUpdate(const String& binUrl) {
     uint8_t buf[2048];
     size_t written = 0;
     unsigned long lastReport = 0;
+    unsigned long lastData = millis();
+    const unsigned long STALL_TIMEOUT_MS = 15000;
 
-    while (stream->available()) {
+    // 必须读到 totalSize 才算完成：WiFiClientSecure 的 available() 会瞬时为 0，
+    // 用 available() 判断结束会截断镜像，导致 esp_ota_set_boot_partition 校验失败
+    while (written < (size_t)totalSize) {
         size_t n = stream->readBytes(buf, sizeof(buf));
         if (n > 0) {
-            Update.write(buf, n);
+            if (Update.write(buf, n) != n) {
+                Update.printError(Serial);
+                break;
+            }
             written += n;
+            lastData = millis();
 
             unsigned long now = millis();
             if (now - lastReport >= 2000) {
-                int pct = totalSize > 0 ? (int)(written * 100 / totalSize) : 0;
+                int pct = (int)(written * 100 / (size_t)totalSize);
                 ESP_LOGI(TAG, "[自动OTA] 进度: %d%% (%u/%d)", pct, (unsigned)written, totalSize);
                 lastReport = now;
             }
+        } else if (millis() - lastData > STALL_TIMEOUT_MS) {
+            ESP_LOGE(TAG, "[自动OTA] 下载停滞 %lu ms (%u/%d)",
+                     STALL_TIMEOUT_MS, (unsigned)written, totalSize);
+            break;
         }
+    }
+
+    if (written != (size_t)totalSize) {
+        ESP_LOGE(TAG, "[自动OTA] 下载不完整: %u/%d，放弃本次升级", (unsigned)written, totalSize);
+        Update.abort();
+        http.end();
+        _busy = false;
+        return false;
     }
 
     if (Update.end(true)) {

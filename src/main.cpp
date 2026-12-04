@@ -12,6 +12,7 @@
 #include <WiFi.h>
 #include "WiFiManager.h"
 #include "OtaManager.h"
+#include "MqttManager.h"
 #endif
 
 static const char* TAG = "MAIN";
@@ -30,8 +31,9 @@ static DHT s_dht(PIN_DHT11, DHT11);
 
 #if ENABLE_WIFI
 // ===== WiFi & OTA =====
-static WiFiManager wifiManager;
+WiFiManager wifiManager;          // MqttManager 通过 extern 引用
 static OtaManager otaManager;
+static MqttManager mqtt;
 static bool s_wifiInitDone = false;
 static bool s_wifiStartPending = true;   // loop 首次跑起来后再触发 WiFi 连接
 static uint32_t s_wifiStartDelayMs = 2000;  // 屏幕先亮 2 秒再开始联网
@@ -374,6 +376,120 @@ static void streamIdleTask() {
   restTasks(now);
 }
 
+#if ENABLE_WIFI
+// ===== MQTT：完整状态发布 + Home Assistant 自动发现 =====
+// retained 发布，HA 重启后也能立即拿到最新值
+static const char* const kMqttDeviceJson =
+    "\"device\":{\"identifiers\":[\"esp32_pm25\"],\"name\":\"ESP32 PM2.5 Fan\","
+    "\"manufacturer\":\"DIY\",\"model\":\"ESP32-C3\"}";
+
+static void mqttPublishDiscovery() {
+  char buf[640];
+
+  snprintf(buf, sizeof(buf),
+           "{\"name\":\"PM2.5\",\"unique_id\":\"esp32_pm25_pm25\","
+           "\"state_topic\":\"esp32_pm25/pm25\",\"unit_of_measurement\":\"µg/m³\","
+           "\"device_class\":\"pm25\",\"state_class\":\"measurement\",%s}",
+           kMqttDeviceJson);
+  mqtt.publish("homeassistant/sensor/esp32_pm25/pm25/config", buf);
+
+  snprintf(buf, sizeof(buf),
+           "{\"name\":\"PM2.5 Average\",\"unique_id\":\"esp32_pm25_pm25_avg\","
+           "\"state_topic\":\"esp32_pm25/pm25_avg\",\"unit_of_measurement\":\"µg/m³\","
+           "\"device_class\":\"pm25\",\"state_class\":\"measurement\",%s}",
+           kMqttDeviceJson);
+  mqtt.publish("homeassistant/sensor/esp32_pm25/pm25_avg/config", buf);
+
+  snprintf(buf, sizeof(buf),
+           "{\"name\":\"Temperature\",\"unique_id\":\"esp32_pm25_temp\","
+           "\"state_topic\":\"esp32_pm25/temp\",\"unit_of_measurement\":\"°C\","
+           "\"device_class\":\"temperature\",\"state_class\":\"measurement\",%s}",
+           kMqttDeviceJson);
+  mqtt.publish("homeassistant/sensor/esp32_pm25/temp/config", buf);
+
+  snprintf(buf, sizeof(buf),
+           "{\"name\":\"Humidity\",\"unique_id\":\"esp32_pm25_hum\","
+           "\"state_topic\":\"esp32_pm25/hum\",\"unit_of_measurement\":\"%%\","
+           "\"device_class\":\"humidity\",\"state_class\":\"measurement\",%s}",
+           kMqttDeviceJson);
+  mqtt.publish("homeassistant/sensor/esp32_pm25/hum/config", buf);
+
+  snprintf(buf, sizeof(buf),
+           "{\"name\":\"Fan Duty\",\"unique_id\":\"esp32_pm25_duty\","
+           "\"state_topic\":\"esp32_pm25/duty\",\"unit_of_measurement\":\"%%\","
+           "\"icon\":\"mdi:fan\",%s}",
+           kMqttDeviceJson);
+  mqtt.publish("homeassistant/sensor/esp32_pm25/duty/config", buf);
+
+  snprintf(buf, sizeof(buf),
+           "{\"name\":\"Fan RPM\",\"unique_id\":\"esp32_pm25_rpm\","
+           "\"state_topic\":\"esp32_pm25/rpm\",\"unit_of_measurement\":\"RPM\","
+           "\"icon\":\"mdi:fan\",%s}",
+           kMqttDeviceJson);
+  mqtt.publish("homeassistant/sensor/esp32_pm25/rpm/config", buf);
+
+  snprintf(buf, sizeof(buf),
+           "{\"name\":\"Mode\",\"unique_id\":\"esp32_pm25_mode\","
+           "\"state_topic\":\"esp32_pm25/mode\",\"icon\":\"mdi:fan-auto\",%s}",
+           kMqttDeviceJson);
+  mqtt.publish("homeassistant/sensor/esp32_pm25/mode/config", buf);
+
+  snprintf(buf, sizeof(buf),
+           "{\"name\":\"12V Relay\",\"unique_id\":\"esp32_pm25_relay\","
+           "\"state_topic\":\"esp32_pm25/relay\",\"payload_on\":\"ON\","
+           "\"payload_off\":\"OFF\",\"device_class\":\"power\",%s}",
+           kMqttDeviceJson);
+  mqtt.publish("homeassistant/binary_sensor/esp32_pm25/relay/config", buf);
+
+  snprintf(buf, sizeof(buf),
+           "{\"name\":\"Fan Fault\",\"unique_id\":\"esp32_pm25_fault\","
+           "\"state_topic\":\"esp32_pm25/fault\",\"payload_on\":\"1\","
+           "\"payload_off\":\"0\",\"device_class\":\"problem\",%s}",
+           kMqttDeviceJson);
+  mqtt.publish("homeassistant/binary_sensor/esp32_pm25/fault/config", buf);
+}
+
+static void mqttPublishState() {
+  mqtt.publish("esp32_pm25/pm25", (float)s_sensor.pm25(), 0);
+  mqtt.publish("esp32_pm25/pm25_avg", (float)s_pmAvg, 0);
+  mqtt.publish("esp32_pm25/temp", s_temp, 1);
+  mqtt.publish("esp32_pm25/hum", s_hum, 1);
+  mqtt.publish("esp32_pm25/duty", (float)fanDuty(), 0);
+  mqtt.publish("esp32_pm25/rpm", (float)fanRpm(), 0);
+  mqtt.publish("esp32_pm25/relay", s_relayOn ? "ON" : "OFF");
+  mqtt.publish("esp32_pm25/mode", modeText());
+  mqtt.publish("esp32_pm25/fault", s_fault ? "1" : "0");
+}
+
+// 独立任务驱动 MQTT：同步 connect() 可能阻塞数秒，放到任务里避免卡住风扇控制
+static void mqttTask(void* param) {
+  bool discoverySent = false;
+  uint32_t lastPublishMs = 0;
+
+  for (;;) {
+    mqtt.loop();
+
+    if (mqtt.isJustConnected()) discoverySent = false;
+    if (!mqtt.isConnected()) {
+      discoverySent = false;
+    } else {
+      uint32_t now = millis();
+      if (!discoverySent) {
+        mqttPublishDiscovery();
+        discoverySent = true;
+        lastPublishMs = 0;
+      }
+      if (lastPublishMs == 0 || (now - lastPublishMs) >= 5000) {
+        lastPublishMs = now;
+        mqttPublishState();
+      }
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(500));
+  }
+}
+#endif
+
 void setup() {
   pinMode(PIN_12V_SW, OUTPUT);
   digitalWrite(PIN_12V_SW, LOW);  // 上电默认 12V 断（安全状态：NMOS 截止）
@@ -413,6 +529,17 @@ void setup() {
 
   // OTA 路由通过 WebServer 钩子注册：无论 WebServer 何时创建/重建都会挂上
   wifiManager.setWebServerHook(registerOtaRoutes);
+
+  // ===== MQTT：broker 配置在 include/config.h =====
+  if (MQTT_SERVER[0] != '\0') {
+    mqtt.begin(MQTT_SERVER, MQTT_PORT,
+               MQTT_USER[0] != '\0' ? MQTT_USER : nullptr,
+               MQTT_PASS[0] != '\0' ? MQTT_PASS : nullptr);
+    xTaskCreate(mqttTask, "MQTT", 6144, nullptr, 2, nullptr);
+    ESP_LOGI(TAG, "[MQTT] 任务已启动");
+  } else {
+    ESP_LOGW(TAG, "[MQTT] 未配置 MQTT_SERVER（include/config.h），跳过 MQTT");
+  }
 
   s_wifiInitDone = true;  // 提前置位，让 loop() 先跑起来画 UI
   // wifiManager.connect() 将在 loop() 延迟触发，避免阻塞屏幕显示
