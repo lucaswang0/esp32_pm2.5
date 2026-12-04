@@ -89,7 +89,7 @@ static uint8_t lerpDuty(uint16_t pm, uint16_t pmLo, uint16_t pmHi, uint8_t dutyL
   return (uint8_t)(dutyLo + (uint32_t)(dutyHi - dutyLo) * (pm - pmLo) / (pmHi - pmLo));
 }
 
-// <25: 0% ｜ 25~35: 30→40% ｜ 35~75: 50→70% ｜ 75~300: 80→100%
+// <30: 0% ｜ 30~40: 30→40% ｜ 40~75: 50→70% ｜ 75~300: 80→100%
 static uint8_t dutyForPm(uint16_t pm) {
   if (pm < DUTY_BAND1_PM_LO) return 0;
   if (pm < DUTY_BAND1_PM_HI) {
@@ -201,10 +201,20 @@ static void controlTask(uint32_t now) {
     return;
   }
 
-  if (!warmedUp(now) || !s_sensor.valid() || s_pmCount == 0) {
+  // 预热期：传感器尚未就绪，保持停转
+  if (!warmedUp(now)) {
     fanSetDuty(0);
     relayWrite(false);
     s_state = ST_OFF;
+    resetAutoTimers();
+    return;
+  }
+
+  // 获取不到 SY210 数据（超时/无有效帧）：固定 50% 占空比持续通风
+  if (!s_sensor.valid() || s_pmCount == 0) {
+    relayWrite(true);
+    fanSetDuty(DUTY_SENSOR_LOST_PCT);
+    s_state = ST_ON;
     resetAutoTimers();
     return;
   }

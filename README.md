@@ -5,9 +5,9 @@
 ## 功能
 
 - PM2.5 浓度滑动平均（5 点），超阈值延时 5s 确认后启动风扇
-- 三段式占空比分级（区间内线性插值）：< 25 停转｜25~35 → 30%~40%｜35~75 → 50%~70%｜75~300 → 80%~100%
+- 三段式占空比分级（区间内线性插值）：< 30 停转｜30~40 → 30%~40%｜40~75 → 50%~70%｜75~300 → 80%~100%
 - 低于停止阈值并持续 60s 后先停转、再断 12V
-- 开机预热 60s，预热期内或传感器数据失效时强制停机
+- 开机预热 60s，预热期内停机；预热后获取不到 SY210 数据时固定 50% 占空比通风
 - 触摸按键三档触发（见下方"操作"）
 - 风扇堵转检测（占空比高但无转速）并在串口报警
 - WiFi 自动连接（多凭据 + RSSI 排序）、Captive Portal 配网、断线退避重连
@@ -95,6 +95,7 @@ pio run -t upload
 - `PM_ON_THRESHOLD` / `PM_OFF_THRESHOLD`：启动 / 停止浓度阈值（μg/m³）
 - `PM_START_CONFIRM_MS` / `PM_STOP_HOLD_MS`：启动确认与停机保持时间
 - `DUTY_BAND1/2/3_PM_LO/HI` 与 `DUTY_BAND1/2/3_DUTY_LO/HI`：三段式占空比分级（区间内线性插值）
+- `DUTY_SENSOR_LOST_PCT`：获取不到 SY210 数据时的固定占空比
 - `WARMUP_MS`：传感器上电预热时间
 - `FIRMWARE_VERSION`：固件版本号（日期格式 YYYY.MM.DD，OTA 自动对比用，**必须严格递增**）
 - `OTA_CHECK_URL`：GitHub Pages version.json 地址（若 Pages 配置了 CNAME，必须写 CNAME 域名）

@@ -87,27 +87,28 @@
 #define FAN_PULSE_PER_REV 2   // 4 线风扇典型 2 脉冲/转
 
 // ===== 控制参数（羽粉场景分级）=====
-// <25         : 0%      停转
-// 25~35       : 30~40%  低速常开，抑制累积
-// 35~75       : 50~70%  中速排风
+// <30         : 0%      停转
+// 30~40       : 30~40%  低速常开，抑制累积
+// 40~75       : 50~70%  中速排风
 // >75         : 80~100% 全速
-// 回差：启动 35 / 停机 25，拉开 10 μg/m³
-#define PM_ON_THRESHOLD      35    // μg/m³，≥该值持续确认后启动
-#define PM_OFF_THRESHOLD     25    // μg/m³，≤该值持续保持后停机
+// 回差：启动 40 / 停机 30，拉开 10 μg/m³
+#define PM_ON_THRESHOLD      40    // μg/m³，≥该值持续确认后启动
+#define PM_OFF_THRESHOLD     30    // μg/m³，≤该值持续保持后停机
 #define PM_START_CONFIRM_MS  5000 // 达到启动阈值需连续保持时间（5s）
 #define PM_STOP_HOLD_MS      60000 // 低于停止阈值持续多久才降档停机（60s）
 #define PM_SAMPLE_AVG        5     // 滑动平均点数
 
 #define DUTY_MIN_PCT   30    // 最低档（4 线风扇低于约 30% 会停转）
 #define DUTY_MAX_PCT   100
+#define DUTY_SENSOR_LOST_PCT 50  // 获取不到 SY210 数据时固定占空比（%）
 #define DUTY_MAP_HI_PM 300   // 达到该浓度输出 100%
 
 // 分级占空比（区间内线性插值）
-#define DUTY_BAND1_PM_LO    25
-#define DUTY_BAND1_PM_HI    35
+#define DUTY_BAND1_PM_LO    30
+#define DUTY_BAND1_PM_HI    40
 #define DUTY_BAND1_DUTY_LO  30
 #define DUTY_BAND1_DUTY_HI  40
-#define DUTY_BAND2_PM_LO    35
+#define DUTY_BAND2_PM_LO    40
 #define DUTY_BAND2_PM_HI    75
 #define DUTY_BAND2_DUTY_LO  50
 #define DUTY_BAND2_DUTY_HI  70
