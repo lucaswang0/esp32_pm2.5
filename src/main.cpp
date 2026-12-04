@@ -10,6 +10,7 @@
 
 #if ENABLE_WIFI
 #include <WiFi.h>
+#include <esp_sntp.h>
 #include "WiFiManager.h"
 #include "OtaManager.h"
 #include "MqttManager.h"
@@ -37,6 +38,9 @@ static MqttManager mqtt;
 static bool s_wifiInitDone = false;
 static bool s_wifiStartPending = true;   // loop 首次跑起来后再触发 WiFi 连接
 static uint32_t s_wifiStartDelayMs = 2000;  // 屏幕先亮 2 秒再开始联网
+static bool s_ntpStarted = false;
+static bool s_timeSynced = false;        // 成功对时一次后置位，不再对时
+static bool s_nightMode = false;
 
 // WebServer 重建（如长按进配网）后重新挂载 OTA 路由
 static void registerOtaRoutes(WebServer* server) {
@@ -368,8 +372,57 @@ static void logTask(uint32_t now) {
 #endif
 }
 
+#if ENABLE_WIFI
+// ===== NTP 对时：开机后成功一次即停止 SNTP =====
+static void ntpTask() {
+  if (s_timeSynced) return;
+  if (!wifiManager.isConnected()) return;
+
+  if (!s_ntpStarted) {
+    s_ntpStarted = true;
+    configTzTime(NTP_TZ, NTP_SERVER1, NTP_SERVER2);
+    ESP_LOGI(TAG, "[NTP] 开始对时 %s / %s", NTP_SERVER1, NTP_SERVER2);
+    LogCapture::printf("[NTP] 开始对时 %s / %s\n", NTP_SERVER1, NTP_SERVER2);
+  }
+
+  struct tm tm;
+  if (!getLocalTime(&tm, 0)) return;
+
+  s_timeSynced = true;
+  sntp_stop();  // 只对时一次，之后不再同步
+  ESP_LOGI(TAG, "[NTP] 对时成功 %04d-%02d-%02d %02d:%02d:%02d，停止后续同步",
+           tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+  LogCapture::printf("[NTP] 对时成功 %04d-%02d-%02d %02d:%02d:%02d，停止后续同步\n",
+                     tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+}
+
+// ===== 夜间背光：22:00–07:00 最低亮度，其余时间白天亮度 =====
+static void brightnessTask(uint32_t now) {
+  static uint32_t lastMs = 0;
+  if (now - lastMs < 1000) return;
+  lastMs = now;
+
+  struct tm tm;
+  if (!s_timeSynced || !getLocalTime(&tm, 0)) return;
+
+  bool night = (tm.tm_hour >= NIGHT_START_HOUR || tm.tm_hour < NIGHT_END_HOUR);
+  if (night == s_nightMode) return;
+
+  s_nightMode = night;
+  uiSetBacklight(night ? NIGHT_BACKLIGHT_PERCENT : BACKLIGHT_PERCENT);
+  ESP_LOGI(TAG, "[UI] %s，背光 %u%%", night ? "夜间模式" : "白天模式",
+           night ? NIGHT_BACKLIGHT_PERCENT : BACKLIGHT_PERCENT);
+  LogCapture::printf("[UI] %s，背光 %u%%\n", night ? "夜间模式" : "白天模式",
+                     night ? NIGHT_BACKLIGHT_PERCENT : BACKLIGHT_PERCENT);
+}
+#endif
+
 // 除 pmTask 以外的周期任务（loop 与 SSE 空闲回调共用）
 static void restTasks(uint32_t now) {
+#if ENABLE_WIFI
+  ntpTask();
+  brightnessTask(now);
+#endif
   dhtTask(now);
   fanTick();
   touchTask(now);

@@ -22,7 +22,17 @@
 
 // 背光（LEDC 通道 1，风扇占用通道 0）
 #define BACKLIGHT_CHANNEL 1
-#define BACKLIGHT_PERCENT 80
+#define BACKLIGHT_PERCENT 80          // 白天亮度（%）
+
+// 夜间背光：22:00–次日 07:00 调到最低可读亮度（NIGHT_START_HOUR > NIGHT_END_HOUR）
+#define NIGHT_BACKLIGHT_PERCENT 5     // 夜间最低可读亮度（%）
+#define NIGHT_START_HOUR 22           // 夜间开始（含）
+#define NIGHT_END_HOUR   7            // 夜间结束（不含）
+
+// ===== NTP 对时（开机后成功一次即停止）=====
+#define NTP_SERVER1 "ntp.aliyun.com"
+#define NTP_SERVER2 "pool.ntp.org"
+#define NTP_TZ      "CST-8"           // 中国标准时间 UTC+8
 
 // ===== 传感器 =====
 #define PIN_SY210_RX 6

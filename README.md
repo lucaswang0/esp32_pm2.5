@@ -10,6 +10,8 @@
 - 开机预热 60s，预热期内停机；预热后获取不到 SY210 数据时固定 50% 占空比通风
 - 触摸按键三档触发（见下方"操作"）
 - 风扇堵转检测（占空比高但无转速）并在串口报警
+- 开机 NTP 对时（`ntp.aliyun.com` / `pool.ntp.org`，UTC+8），成功一次后停止后续同步
+- 夜间自动调光：22:00–07:00 背光降至 5%，白天恢复 80%
 - WiFi 自动连接（多凭据 + RSSI 排序）、Captive Portal 配网、断线退避重连
 - **自动 OTA 升级**：开机 30s 后检查 GitHub Pages version.json，每 12 小时再查一次
 - **手动 OTA 升级**：
@@ -97,6 +99,9 @@ pio run -t upload
 - `DUTY_BAND1/2/3_PM_LO/HI` 与 `DUTY_BAND1/2/3_DUTY_LO/HI`：三段式占空比分级（区间内线性插值）
 - `DUTY_SENSOR_LOST_PCT`：获取不到 SY210 数据时的固定占空比
 - `WARMUP_MS`：传感器上电预热时间
+- `BACKLIGHT_PERCENT` / `NIGHT_BACKLIGHT_PERCENT`：白天 / 夜间背光亮度（%）
+- `NIGHT_START_HOUR` / `NIGHT_END_HOUR`：夜间调光时段（默认 22:00–07:00）
+- `NTP_SERVER1` / `NTP_SERVER2` / `NTP_TZ`：NTP 服务器与时区
 - `FIRMWARE_VERSION`：固件版本号（日期格式 YYYY.MM.DD，OTA 自动对比用，**必须严格递增**）
 - `OTA_CHECK_URL`：GitHub Pages version.json 地址（若 Pages 配置了 CNAME，必须写 CNAME 域名）
 

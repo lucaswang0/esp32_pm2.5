@@ -15,6 +15,7 @@ static constexpr uint16_t C_RED    = 0xFA89;  // #F85149
 
 static bool s_ok = false;
 static bool s_useSprite = false;
+static uint8_t s_blPercent = 255;  // 当前背光亮度（%），255 表示尚未设置
 static lgfx::LGFX_Sprite s_spr(&tft);
 
 static uint16_t levelColor(const UiData &d) {
@@ -162,7 +163,7 @@ void uiBegin() {
   // 背光（LEDC 通道 1，风扇用通道 0）
   ledcSetup(BACKLIGHT_CHANNEL, 5000, 8);
   ledcAttachPin(PIN_TFT_BL, BACKLIGHT_CHANNEL);
-  ledcWrite(BACKLIGHT_CHANNEL, (BACKLIGHT_PERCENT * 255 + 50) / 100);
+  uiSetBacklight(BACKLIGHT_PERCENT);
 
   tft.fillScreen(C_BG);
   Serial.printf("[UI] ST7735S 128x128 初始化完成，精灵缓冲=%s，堆剩余 %lu 字节\n",
@@ -178,4 +179,11 @@ void uiUpdate(const UiData &d) {
   } else {
     drawFrame(tft, d);
   }
+}
+
+void uiSetBacklight(uint8_t percent) {
+  if (percent > 100) percent = 100;
+  if (percent == s_blPercent) return;
+  s_blPercent = percent;
+  ledcWrite(BACKLIGHT_CHANNEL, (percent * 255 + 50) / 100);
 }

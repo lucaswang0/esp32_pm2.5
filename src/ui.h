@@ -18,3 +18,4 @@ struct UiData {
 
 void uiBegin();
 void uiUpdate(const UiData &d);
+void uiSetBacklight(uint8_t percent);
