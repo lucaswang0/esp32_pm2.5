@@ -68,7 +68,7 @@
 #define MQTT_PASS    "lwei2HRTINQz"
 
 // ===== OTA =====
-#define FIRMWARE_VERSION  "2026.12.06"
+#define FIRMWARE_VERSION  "2026.12.07"
 // GitHub Pages version.json
 #define OTA_CHECK_URL     "https://pm.covid.dynv6.net/firmware/version.json"
 
@@ -105,11 +105,11 @@
 
 // ===== 控制参数（羽粉场景分级）=====
 // <30         : 0%      停转
-// 30~40       : 30~40%  低速常开，抑制累积
+// 30~40       : 30~40%  低速；≥35 才启动，已运行可维持到 30
 // 40~75       : 50~70%  中速排风
 // >75         : 80~100% 全速
-// 回差：启动 40 / 停机 30，拉开 10 μg/m³
-#define PM_ON_THRESHOLD      40    // μg/m³，≥该值持续确认后启动
+// 回差：启动 35 / 停机 30，拉开 5 μg/m³
+#define PM_ON_THRESHOLD      35    // μg/m³，≥该值持续确认后启动
 #define PM_OFF_THRESHOLD     30    // μg/m³，≤该值持续保持后停机
 #define PM_START_CONFIRM_MS  5000 // 达到启动阈值需连续保持时间（5s）
 #define PM_STOP_HOLD_MS      60000 // 低于停止阈值持续多久才降档停机（60s）

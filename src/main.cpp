@@ -288,10 +288,10 @@ static void faultTask(uint32_t now) {
     }
   } else {
     s_faultAccum = 0;
-    if (s_fault && fanRpm() > 0) {
+    if (s_fault) {
       s_fault = false;
-      ESP_LOGI(TAG, "[FAN] 转速已恢复");
-      LogCapture::printf("[FAN] 转速已恢复\n");
+      ESP_LOGI(TAG, "[FAN] 故障已解除");
+      LogCapture::printf("[FAN] 故障已解除\n");
     }
   }
 }
