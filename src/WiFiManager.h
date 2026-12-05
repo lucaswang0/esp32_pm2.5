@@ -115,6 +115,10 @@ private:
 
     bool _netReady;
     int _activeCredIndex;
+    bool _reconnActive;              // 异步重连进行中（不阻塞 loop）
+    int _pendingCredIndex;
+    unsigned long _reconnDeadline;
+    unsigned long _reconnNextAt;
 
     StreamIdleHook _streamIdleHook = nullptr;
     WebServerHook _webServerHook = nullptr;

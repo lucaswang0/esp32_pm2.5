@@ -27,7 +27,11 @@ WiFiManager::WiFiManager() :
  _reconnectAttempts(0),
  _reconnectWaitUntil(0),
  _netReady(false),
- _activeCredIndex(-1) {
+ _activeCredIndex(-1),
+ _reconnActive(false),
+ _pendingCredIndex(-1),
+ _reconnDeadline(0),
+ _reconnNextAt(0) {
 }
 
 bool WiFiManager::connect() {
@@ -54,6 +58,9 @@ void WiFiManager::onConnected() {
  reconnectCount = 0;
  _reconnectAttempts = 0;
  _reconnectWaitUntil = 0;
+ _reconnActive = false;
+ _reconnDeadline = 0;
+ _reconnNextAt = 0;
  _initialConnected = true;
 
  // STA 连接成功后也启动 WebServer（日志 + OTA 路由），如果还没启动
@@ -127,10 +134,34 @@ void WiFiManager::handleReconnect() {
  unsigned long now = millis();
 
  if (_reconnectWaitUntil != 0) {
-  if (now < _reconnectWaitUntil) return;
+  if ((long)(now - _reconnectWaitUntil) < 0) return;
   _reconnectWaitUntil = 0;
   _reconnectAttempts = 0;
  }
+
+ // 异步重连进行中：只轮询状态，绝不阻塞 loop
+ if (_reconnActive) {
+  if (WiFi.status() == WL_CONNECTED) {
+   _reconnActive = false;
+   _activeCredIndex = _pendingCredIndex;
+   ESP_LOGI(TAG, "[WiFi] 重连成功! IP: %s", WiFi.localIP().toString().c_str());
+   onConnected();
+   return;
+  }
+  if ((long)(now - _reconnDeadline) < 0) return;
+
+  _reconnActive = false;
+  WiFi.disconnect(false);
+  _reconnNextAt = now + RECONNECT_RETRY_INTERVAL_MS;
+  ESP_LOGW(TAG, "[WiFi] 本次重连超时");
+ }
+
+ if (_reconnNextAt != 0) {
+  if ((long)(now - _reconnNextAt) < 0) return;
+  _reconnNextAt = 0;
+ }
+
+ if (credentialCount == 0) return;
 
  if (_reconnectAttempts >= RECONNECT_RETRY_MAX) {
   ESP_LOGW(TAG, "[WiFi] 已重试 %d 次仍失败，等待 %lu 分钟后再试",
@@ -144,10 +175,14 @@ void WiFiManager::handleReconnect() {
  ESP_LOGI(TAG, "[WiFi] 断线重连 第 %d/%d 次", _reconnectAttempts, RECONNECT_RETRY_MAX);
 
  int idx = (_activeCredIndex >= 0 && _activeCredIndex < credentialCount) ? _activeCredIndex : 0;
- if (connectSavedIndex(idx, WIFI_FAST_CONNECT_TIMEOUT_MS)) {
-  ESP_LOGI(TAG, "[WiFi] 重连成功! IP: %s", WiFi.localIP().toString().c_str());
-  onConnected();
- }
+ _pendingCredIndex = idx;
+
+ WiFi.mode(apStarted ? WIFI_AP_STA : WIFI_STA);
+ WiFi.begin(savedCredentials[idx].ssid.c_str(), savedCredentials[idx].password.c_str());
+ esp_wifi_set_max_tx_power(WIFI_TX_POWER_RAW);
+
+ _reconnActive = true;
+ _reconnDeadline = now + WIFI_FAST_CONNECT_TIMEOUT_MS;
 }
 
 bool WiFiManager::connectSavedIndex(int idx, unsigned long timeoutMs) {

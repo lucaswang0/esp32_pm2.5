@@ -38,6 +38,8 @@ static MqttManager mqtt;
 static bool s_wifiInitDone = false;
 static bool s_wifiStartPending = true;   // loop 首次跑起来后再触发 WiFi 连接
 static uint32_t s_wifiStartDelayMs = 2000;  // 屏幕先亮 2 秒再开始联网
+static volatile bool s_wifiConnectDone = false;  // 首次 WiFi 连接流程已结束
+static bool s_wifiConnectOk = false;
 static bool s_ntpStarted = false;
 static bool s_timeSynced = false;        // 成功对时一次后置位，不再对时
 static bool s_nightMode = false;
@@ -555,6 +557,15 @@ static void mqttTask(void* param) {
     vTaskDelay(pdMS_TO_TICKS(500));
   }
 }
+
+// 独立任务执行首次 WiFi 扫描/连接：同步扫描与等待可能阻塞数秒，
+// 放在任务里可让屏幕、传感器与风扇控制继续运行
+static void wifiConnectTask(void*) {
+  s_wifiConnectOk = wifiManager.connect();
+  __sync_synchronize();
+  s_wifiConnectDone = true;
+  vTaskDelete(nullptr);
+}
 #endif
 
 void setup() {
@@ -562,10 +573,6 @@ void setup() {
   digitalWrite(PIN_12V_SW, LOW);  // 上电默认 12V 断（安全状态：NMOS 截止）
 
   Serial.begin(115200);
-  uint32_t waitMs = millis();
-  while (!Serial && (millis() - waitMs) < 2000) {
-    delay(10);
-  }
 
   // ===== 日志捕获立刻启用，让后续所有日志都可通过 HTTP 查看 =====
   LogCapture::begin();
@@ -644,22 +651,32 @@ void loop() {
     s_wifiStartPending = false;
     ESP_LOGI(TAG, "[SYS] 开始后台 WiFi 连接...");
     LogCapture::printf("[SYS] 开始后台 WiFi 连接...\n");
-    bool wifiOk = wifiManager.connect();
-
-    ESP_LOGI(TAG, "[SYS] WiFi=%s IP=%s",
-             wifiOk ? "已连接" : (wifiManager.isAPStarted() ? "配网门户" : "未连接"),
-             wifiManager.isConnected() ? wifiManager.getLocalIP()
-                                        : (wifiManager.isAPStarted() ? wifiManager.getConfigSSID() : "-"));
-    LogCapture::printf("[SYS] WiFi=%s IP=%s\n",
-                       wifiOk ? "已连接" : (wifiManager.isAPStarted() ? "配网门户" : "未连接"),
-                       wifiManager.isConnected() ? wifiManager.getLocalIP()
-                                                  : (wifiManager.isAPStarted() ? wifiManager.getConfigSSID() : "-"));
+    if (xTaskCreate(wifiConnectTask, "WiFiConn", 8192, nullptr, 1, nullptr) != pdPASS) {
+      ESP_LOGW(TAG, "[SYS] WiFi 任务创建失败，退回主循环重连");
+      s_wifiConnectDone = true;
+    }
   }
 
-  // WiFi 维护 + OTA 定时检查（必须每次 loop 都调，Captive Portal DNS/WebServer 需要持续处理）
-  if (s_wifiInitDone) {
-    wifiManager.maintainConnection();
-    otaManager.maintain();
+  // 首次连接进行中时主循环不碰 WiFi，避免与连接任务并发操作
+  if (s_wifiConnectDone) {
+    static bool logged = false;
+    if (!logged) {
+      logged = true;
+      ESP_LOGI(TAG, "[SYS] WiFi=%s IP=%s",
+               s_wifiConnectOk ? "已连接" : (wifiManager.isAPStarted() ? "配网门户" : "未连接"),
+               wifiManager.isConnected() ? wifiManager.getLocalIP()
+                                          : (wifiManager.isAPStarted() ? wifiManager.getConfigSSID() : "-"));
+      LogCapture::printf("[SYS] WiFi=%s IP=%s\n",
+                         s_wifiConnectOk ? "已连接" : (wifiManager.isAPStarted() ? "配网门户" : "未连接"),
+                         wifiManager.isConnected() ? wifiManager.getLocalIP()
+                                                   : (wifiManager.isAPStarted() ? wifiManager.getConfigSSID() : "-"));
+    }
+
+    // WiFi 维护 + OTA 定时检查（必须每次 loop 都调，Captive Portal DNS/WebServer 需要持续处理）
+    if (s_wifiInitDone) {
+      wifiManager.maintainConnection();
+      otaManager.maintain();
+    }
   }
 #endif
 
