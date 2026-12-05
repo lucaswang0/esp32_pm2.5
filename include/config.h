@@ -68,7 +68,7 @@
 #define MQTT_PASS    "lwei2HRTINQz"
 
 // ===== OTA =====
-#define FIRMWARE_VERSION  "2026.12.05"
+#define FIRMWARE_VERSION  "2026.12.06"
 // GitHub Pages version.json
 #define OTA_CHECK_URL     "https://pm.covid.dynv6.net/firmware/version.json"
 
@@ -101,6 +101,7 @@
                               //          停转 → NMOS 导通 → GPIO20=HIGH → ledcWrite(maxd)
                               // INVERT=1 将 duty 100%→0, duty 0%→maxd，正好匹配
 #define FAN_PULSE_PER_REV 2   // 4 线风扇典型 2 脉冲/转
+#define FAN_TACH_BLANK_MS 1500 // 从 0 档启动后屏蔽 TACH 的时间，避开电机启动瞬间的噪声脉冲
 
 // ===== 控制参数（羽粉场景分级）=====
 // <30         : 0%      停转

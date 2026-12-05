@@ -9,6 +9,7 @@ static volatile uint32_t s_pulses = 0;
 static uint32_t s_rpm = 0;
 static uint8_t s_duty = 0;
 static uint32_t s_lastTickMs = 0;
+static uint32_t s_blankStartMs = 0;
 
 static void IRAM_ATTR tachIsr() { s_pulses++; }
 
@@ -120,6 +121,13 @@ void fanInit() {
 
 void fanSetDuty(uint8_t percent) {
   if (percent > 100) percent = 100;
+  // 电机从静止启动瞬间会产生大量噪声脉冲，先丢弃并重新计时
+  if (s_duty == 0 && percent > 0) {
+    noInterrupts();
+    s_pulses = 0;
+    interrupts();
+    s_blankStartMs = millis();
+  }
   s_duty = percent;
 
 #if FAN_DIRECT_GPIO
@@ -159,6 +167,17 @@ void fanTick() {
   return;
 #else
   uint32_t now = millis();
+
+  // 启动屏蔽期：持续清空脉冲并保持 0 转，避免噪声被计入首秒
+  if ((uint32_t)(now - s_blankStartMs) < FAN_TACH_BLANK_MS) {
+    noInterrupts();
+    s_pulses = 0;
+    interrupts();
+    s_rpm = 0;
+    s_lastTickMs = now;
+    return;
+  }
+
   uint32_t dt = now - s_lastTickMs;
   if (dt < 1000) return;
 
