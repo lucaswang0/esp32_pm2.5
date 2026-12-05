@@ -126,6 +126,7 @@ static void dhtTask(uint32_t now) {
   s_envValid = true;
 }
 
+#if ENABLE_TOUCH
 // ===== 触摸按键（三档时间窗口） =====
 // < 300ms  短按 → AUTO↔MANUAL_FULL
 // 500~3000ms 中按 → MANUAL_FULL↔MANUAL_STOP
@@ -185,6 +186,7 @@ static void touchTask(uint32_t now) {
     // 300ms ~ 500ms 留空隙不触发，避免边界误判
   }
 }
+#endif
 
 static void controlTask(uint32_t now) {
   uint32_t dt = now - s_lastCtrlMs;
@@ -425,7 +427,9 @@ static void restTasks(uint32_t now) {
 #endif
   dhtTask(now);
   fanTick();
+#if ENABLE_TOUCH
   touchTask(now);
+#endif
   controlTask(now);
   faultTask(now);
   uiTask(now);
@@ -566,7 +570,9 @@ void setup() {
   // ===== 日志捕获立刻启用，让后续所有日志都可通过 HTTP 查看 =====
   LogCapture::begin();
 
+#if ENABLE_TOUCH
   pinMode(PIN_TOUCH, INPUT);
+#endif
 
   uiBegin();
 

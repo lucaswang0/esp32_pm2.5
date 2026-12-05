@@ -47,6 +47,7 @@
 // < 300ms 短按 → AUTO↔MANUAL_FULL
 // 500~3000ms 中按 → MANUAL_FULL↔MANUAL_STOP
 // >= 3000ms 长按 → 进入配网/OTA 门户
+#define ENABLE_TOUCH       0     // 0 = 禁用触摸（GPIO10 让给 TACH），1 = 启用
 #define TOUCH_ACTIVE_LEVEL 1
 #define TOUCH_DEBOUNCE_MS    50
 #define TOUCH_SHORT_MAX_MS   300
@@ -83,9 +84,14 @@
 //   GPIO8 HIGH → NMOS 导通 → 风扇负极接 GND → 12V 通（需确认分压够不够）
 //   GPIO8 LOW  → NMOS 截止 → 风扇负极悬空 → 12V 断
 //   → relayWrite(on) = digitalWrite(8, HIGH) = 12V 开
+//
+// TACH：Q4(SI2300) Gate→FAN_TACH, Source→GND, Drain→GPIO（R10 10K 上拉到 3V3）
+//   ⚠️ 12V 一上电 Q4 就导通，会把该脚拉到 0V。因此该脚绝不能是 C3 的启动绑带脚
+//      （C3 绑带脚 = GPIO2/8/9），否则上电时被拉低 → 进下载模式 / VDD_SPI 1.8V → 不启动。
+//      GPIO10 是非绑带脚，安全；GPIO9 已废弃，GPIO21 在旧板上输入损坏。
 #define PIN_12V_SW   8
 #define PIN_FAN_PWM  20
-#define PIN_FAN_TACH 21
+#define PIN_FAN_TACH 10
 
 #define FAN_PWM_CHANNEL 0
 #define FAN_PWM_FREQ    25000

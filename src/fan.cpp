@@ -6,7 +6,7 @@
 static const char* TAG = "FAN";
 
 static volatile uint32_t s_pulses = 0;
-static uint16_t s_rpm = 0;
+static uint32_t s_rpm = 0;
 static uint8_t s_duty = 0;
 static uint32_t s_lastTickMs = 0;
 
@@ -17,17 +17,90 @@ static uint32_t pwmMax() { return (1UL << FAN_PWM_RES) - 1; }
 // ======= 诊断完成，切回 ledc PWM =======
 #define FAN_DIRECT_GPIO 0
 
-void fanInit() {
-  // ⚠️ 硬件已改成 R1=47KΩ(TACH→GPIO21) + R2=22KΩ(GPIO21→GND) 分压
-  //    拆掉了原来 TACH→3V3 的 10KΩ 上拉，所以内部也不加，R2 自然下拉
-  pinMode(PIN_FAN_TACH, INPUT);
-  ESP_LOGI(TAG, "[FAN TACH] 初始电平=%d", digitalRead(PIN_FAN_TACH));
-  LogCapture::printf("[FAN TACH] 初始电平=%d\n", digitalRead(PIN_FAN_TACH));
+// ======= GPIO21 管脚健康测试：1Hz 慢闪，用 LED(串限流电阻)或万用表观察 =======
+// 测完改回 0 恢复风扇逻辑
+#define DEBUG_GPIO21_BLINK 0
 
-  // 分压后：开漏导通 → TACH=0 → GPIO21≈0V (LOW) → 下降沿
+// GPIO21 自检：区分「管脚本身损坏 / 外部强钳位」与「信号传输问题」
+//   in    = 浮空输入读数
+//   pu    = 内部上拉读数（正常应=1）
+//   pd    = 内部下拉读数（正常应=0）
+//   outHi = 输出高电平回读（正常应=1，若=0 说明被外部强下拉或管脚损坏）
+//   outLo = 输出低电平回读（正常应=0）
+static void gpioSelftest(const char* when) {
+#if DEBUG_GPIO21_BLINK
+  (void)when;  // 闪烁测试模式下不使用
+#else
+  detachInterrupt(digitalPinToInterrupt(PIN_FAN_TACH));
+
+  pinMode(PIN_FAN_TACH, INPUT);
+  delay(2);
+  int inF = digitalRead(PIN_FAN_TACH);
+
+  pinMode(PIN_FAN_TACH, INPUT_PULLUP);
+  delay(2);
+  int inPU = digitalRead(PIN_FAN_TACH);
+
+  pinMode(PIN_FAN_TACH, INPUT_PULLDOWN);
+  delay(2);
+  int inPD = digitalRead(PIN_FAN_TACH);
+
+  pinMode(PIN_FAN_TACH, OUTPUT);
+  digitalWrite(PIN_FAN_TACH, HIGH);
+  delay(2);
+  int outHi = digitalRead(PIN_FAN_TACH);
+
+  digitalWrite(PIN_FAN_TACH, LOW);
+  delay(2);
+  int outLo = digitalRead(PIN_FAN_TACH);
+
+  pinMode(PIN_FAN_TACH, INPUT);
   attachInterrupt(digitalPinToInterrupt(PIN_FAN_TACH), tachIsr, FALLING);
-  ESP_LOGI(TAG, "[FAN TACH] 中断已挂载 PIN=%d mode=FALLING", PIN_FAN_TACH);
-  LogCapture::printf("[FAN TACH] 中断已挂载 PIN=%d mode=FALLING\n", PIN_FAN_TACH);
+
+  ESP_LOGI(TAG, "[SELFTEST %s] in=%d pu=%d pd=%d outHi=%d outLo=%d",
+           when, inF, inPU, inPD, outHi, outLo);
+  LogCapture::printf("[SELFTEST %s] in=%d pu=%d pd=%d outHi=%d outLo=%d\n",
+                     when, inF, inPU, inPD, outHi, outLo);
+#endif
+}
+
+#if DEBUG_GPIO21_BLINK
+// 通用管脚回读测试：pu=内部上拉读数, outHi=输出高回读, outLo=输出低回读
+static void testPinReadback(int pin, const char* name) {
+  pinMode(pin, INPUT_PULLUP);
+  delay(3);
+  int pu = digitalRead(pin);
+  pinMode(pin, OUTPUT);
+  digitalWrite(pin, HIGH);
+  delay(3);
+  int hi = digitalRead(pin);
+  digitalWrite(pin, LOW);
+  delay(3);
+  int lo = digitalRead(pin);
+  pinMode(pin, INPUT);
+  ESP_LOGI(TAG, "[PINTEST] %s(GPIO%d) pu=%d outHi=%d outLo=%d", name, pin, pu, hi, lo);
+  LogCapture::printf("[PINTEST] %s(GPIO%d) pu=%d outHi=%d outLo=%d\n", name, pin, pu, hi, lo);
+}
+#endif
+
+void fanInit() {
+#if DEBUG_GPIO21_BLINK
+  // 对照测试：GPIO20 已知正常，GPIO9/10 备用，GPIO21 待测
+  testPinReadback(20, "FAN_PWM");
+  testPinReadback(21, "TACH21");
+  testPinReadback(9,  "BOOT9");
+  testPinReadback(10, "TOUCH");
+  pinMode(21, OUTPUT);
+  pinMode(9, OUTPUT);
+  digitalWrite(21, LOW);
+  digitalWrite(9, LOW);
+  ESP_LOGI(TAG, "[TEST] 之后 GPIO21 与 GPIO9 同步 1Hz 闪烁（LED 串 220~1k）");
+  LogCapture::printf("[TEST] 之后 GPIO21 与 GPIO9 同步 1Hz 闪烁\n");
+  return;
+#else
+  // 硬件：+12V--R5(10K)--+--FAN_TACH--R1(10K)--GND
+  //       Q4(SI2300) Gate->FAN_TACH  Source->GND  Drain->GPIO21，R10(10K)->3V3
+  gpioSelftest("BOOT");
 
 #if FAN_DIRECT_GPIO
   pinMode(PIN_FAN_PWM, OUTPUT);
@@ -42,6 +115,7 @@ void fanInit() {
                      PIN_FAN_PWM, FAN_PWM_FREQ, FAN_PWM_RES, FAN_PWM_INVERT);
 #endif
   s_lastTickMs = millis();
+#endif  // DEBUG_GPIO21_BLINK
 }
 
 void fanSetDuty(uint8_t percent) {
@@ -66,6 +140,24 @@ uint8_t fanDuty() { return s_duty; }
 uint16_t fanRpm() { return s_rpm; }
 
 void fanTick() {
+#if DEBUG_GPIO21_BLINK
+  static uint32_t lastMs = 0;
+  static int lvl = 0;
+  uint32_t nowMs = millis();
+  if (nowMs - lastMs >= 1000) {
+    lastMs = nowMs;
+    lvl = !lvl;
+    digitalWrite(21, lvl ? HIGH : LOW);
+    digitalWrite(9, lvl ? HIGH : LOW);
+    int rb21 = digitalRead(21);
+    int rb9 = digitalRead(9);
+    ESP_LOGI(TAG, "[TEST] GPIO21/9 -> %s 回读21=%d 回读9=%d",
+             lvl ? "HIGH" : "LOW", rb21, rb9);
+    LogCapture::printf("[TEST] GPIO21/9 -> %s 回读21=%d 回读9=%d\n",
+                       lvl ? "HIGH" : "LOW", rb21, rb9);
+  }
+  return;
+#else
   uint32_t now = millis();
   uint32_t dt = now - s_lastTickMs;
   if (dt < 1000) return;
@@ -76,12 +168,19 @@ void fanTick() {
   interrupts();
 
   // RPM = 脉冲数 × 60秒 × 1000ms / (dt(ms) × 每转脉冲数)
-  s_rpm = (uint16_t)((uint64_t)pulses * 60000ULL / (dt * FAN_PULSE_PER_REV));
+  uint64_t rpm64 = (uint64_t)pulses * 60000ULL / ((uint64_t)dt * FAN_PULSE_PER_REV);
+  s_rpm = (rpm64 > 60000ULL) ? 60000UL : (uint32_t)rpm64;
   s_lastTickMs = now;
 
+  // 信号存在性采样：1ms 内快速读 1000 次
+  int hiCnt = 0;
+  for (int i = 0; i < 1000; i++) {
+    if (digitalRead(PIN_FAN_TACH)) hiCnt++;
+  }
   int lv = digitalRead(PIN_FAN_TACH);
-  ESP_LOGI(TAG, "[FAN TACH] p=%lu lv=%d dt=%lums rpm=%u",
-           (unsigned long)pulses, lv, (unsigned long)dt, s_rpm);
-  LogCapture::printf("[FAN TACH] p=%lu lv=%d dt=%lums rpm=%u\n",
-                     (unsigned long)pulses, lv, (unsigned long)dt, s_rpm);
+  ESP_LOGI(TAG, "[FAN TACH] p=%lu lv=%d hi=%d dt=%lums rpm=%u",
+           (unsigned long)pulses, lv, hiCnt, (unsigned long)dt, s_rpm);
+  LogCapture::printf("[FAN TACH] p=%lu lv=%d hi=%d dt=%lums rpm=%u\n",
+                     (unsigned long)pulses, lv, hiCnt, (unsigned long)dt, s_rpm);
+#endif
 }
