@@ -220,6 +220,10 @@ static void controlTask(uint32_t now) {
 
   // 获取不到 SY210 数据（超时/无有效帧）：固定 50% 占空比持续通风
   if (!s_sensor.valid() || s_pmCount == 0) {
+    // 丢弃掉线前的旧样本，恢复后只用新数据重新计算滑动平均
+    s_pmIdx = 0;
+    s_pmCount = 0;
+    s_pmAvg = 0;
     relayWrite(true);
     fanSetDuty(DUTY_SENSOR_LOST_PCT);
     s_state = ST_ON;
@@ -519,8 +523,15 @@ static void mqttPublishDiscovery() {
 }
 
 static void mqttPublishState() {
-  mqtt.publish("esp32_pm25/pm25", (float)s_sensor.pm25(), 0);
-  mqtt.publish("esp32_pm25/pm25_avg", (float)s_pmAvg, 0);
+  // 传感器数据失效时发布 unavailable，避免 HA 显示掉线前的过期值
+  bool pmValid = s_sensor.valid() && s_pmCount > 0;
+  if (pmValid) {
+    mqtt.publish("esp32_pm25/pm25", (float)s_sensor.pm25(), 0);
+    mqtt.publish("esp32_pm25/pm25_avg", (float)s_pmAvg, 0);
+  } else {
+    mqtt.publish("esp32_pm25/pm25", "unavailable");
+    mqtt.publish("esp32_pm25/pm25_avg", "unavailable");
+  }
   mqtt.publish("esp32_pm25/temp", s_temp, 1);
   mqtt.publish("esp32_pm25/hum", s_hum, 1);
   mqtt.publish("esp32_pm25/duty", (float)fanDuty(), 0);

@@ -40,7 +40,7 @@
 #define PIN_TOUCH    10
 
 #define SY210_BAUD        9600
-#define SY210_TIMEOUT_MS  3000   // 超过该时间无有效帧视为数据失效
+#define SY210_TIMEOUT_MS  20000  // 超过该时间无有效帧视为数据失效
 #define SY210_DEBUG_RAW   0      // 1 = 打印每帧原始字节
 
 // 触摸开关（TTP223 类模块，输出数字电平，三档时间窗口）
@@ -64,11 +64,11 @@
 // 留空 MQTT_SERVER 则不启用 MQTT
 #define MQTT_SERVER  "192.168.22.88"          // 例: "192.168.1.10" 或 "mqtt.local"
 #define MQTT_PORT    1883
-#define MQTT_USER    "admin"          // 留空 = 匿名连接
+#define MQTT_USER    "admin"          // 留空 = 匿名连接W
 #define MQTT_PASS    "lwei2HRTINQz"
 
 // ===== OTA =====
-#define FIRMWARE_VERSION  "2026.12.07"
+#define FIRMWARE_VERSION  "2026.12.08"
 // GitHub Pages version.json
 #define OTA_CHECK_URL     "https://pm.covid.dynv6.net/firmware/version.json"
 
