@@ -68,7 +68,7 @@
 #define MQTT_PASS    "lwei2HRTINQz"
 
 // ===== OTA =====
-#define FIRMWARE_VERSION  "2026.12.08"
+#define FIRMWARE_VERSION  "2026.12.09"
 // GitHub Pages version.json
 #define OTA_CHECK_URL     "https://pm.covid.dynv6.net/firmware/version.json"
 

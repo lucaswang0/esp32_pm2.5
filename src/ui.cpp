@@ -122,10 +122,9 @@ static void drawFrame(LovyanGFX &g, const UiData &d) {
   // 异常/未就绪提示：屏幕中央闪烁（约 1Hz），正常时隐藏
   const char *alert = d.warmup ? "WARMUP"
                       : (!d.pmValid) ? "NO SENSOR"
-                      : (d.fault) ? "FAN ERR"
                                   : nullptr;
   if (alert && ((millis() / 500) & 1)) {
-    uint16_t alertColor = d.fault ? C_RED : C_YELLOW;
+    uint16_t alertColor = C_YELLOW;
     g.setFont(&lgfx::fonts::FreeSansBold9pt7b);
     int bh = 20;
     int bw = g.textWidth(alert) + 18;
