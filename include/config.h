@@ -68,7 +68,7 @@
 #define MQTT_PASS    "lwei2HRTINQz"
 
 // ===== OTA =====
-#define FIRMWARE_VERSION  "2026.12.09"
+#define FIRMWARE_VERSION  "2026.12.14"
 // GitHub Pages version.json
 #define OTA_CHECK_URL     "https://pm.covid.dynv6.net/firmware/version.json"
 
@@ -100,8 +100,10 @@
                               // 所以要全速 → NMOS 截止 → GPIO20=LOW → ledcWrite(0)
                               //          停转 → NMOS 导通 → GPIO20=HIGH → ledcWrite(maxd)
                               // INVERT=1 将 duty 100%→0, duty 0%→maxd，正好匹配
-#define FAN_PULSE_PER_REV 2   // 4 线风扇典型 2 脉冲/转
+#define FAN_PULSE_PER_REV 2   // 4 线风扇典型 2 脉冲/转（PV123812DSPF01 额定 2850RPM）
 #define FAN_TACH_BLANK_MS 1500 // 从 0 档启动后屏蔽 TACH 的时间，避开电机启动瞬间的噪声脉冲
+#define FAN_TACH_MIN_GAP_US 1500 // 小于该间隔的边沿视为毛刺丢弃（2850RPM 时边沿间隔约 10.5ms，实测高速档有 ~0.4ms 重复边沿）
+#define FAN_TACH_STALE_MS 1000  // 超过该时间没有新边沿则转速归零
 
 // ===== 控制参数（羽粉场景分级）=====
 // <30         : 0%      停转
@@ -136,6 +138,10 @@
 
 #define WARMUP_MS             60000 // SY210 上电预热
 #define RELAY_OFF_DELAY_MS    3000  // 占空比归零后延时再断 12V
+
+// 启动满速阶段：满足启动条件后先满速运行一段时间，再切回阈值分级调速
+#define FAN_START_BOOST_MS    60000 // 满速运行时长
+#define FAN_START_BOOST_PCT   100   // 满速阶段占空比（%）
 
 #define FAN_FAULT_DUTY_PCT  50    // 指令占空比达到该值
 #define FAN_FAULT_MS        10000 // 且持续无转速，判定故障

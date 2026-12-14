@@ -1,17 +1,29 @@
 #include "fan.h"
 
+#include <esp_timer.h>
+
 #include "LogCapture.h"
 #include "config.h"
 
 static const char* TAG = "FAN";
 
 static volatile uint32_t s_pulses = 0;
+static volatile uint32_t s_firstEdgeUs = 0;  // 本统计窗口内首个有效边沿
+static volatile uint32_t s_lastEdgeUs = 0;   // 最近一个有效边沿（跨窗口保留，用于判断信号是否消失）
 static uint32_t s_rpm = 0;
 static uint8_t s_duty = 0;
 static uint32_t s_lastTickMs = 0;
 static uint32_t s_blankStartMs = 0;
 
-static void IRAM_ATTR tachIsr() { s_pulses++; }
+// 边沿计数 + 毛刺过滤：与上一个有效边沿间隔小于 FAN_TACH_MIN_GAP_US 的直接丢弃，
+// 避免 tach 整形电路在高速档的振铃/重复边沿把转速抬高
+static void IRAM_ATTR tachIsr() {
+  uint32_t nowUs = (uint32_t)esp_timer_get_time();
+  if (s_lastEdgeUs != 0 && (uint32_t)(nowUs - s_lastEdgeUs) < FAN_TACH_MIN_GAP_US) return;
+  if (s_firstEdgeUs == 0) s_firstEdgeUs = nowUs;
+  s_lastEdgeUs = nowUs;
+  s_pulses++;
+}
 
 static uint32_t pwmMax() { return (1UL << FAN_PWM_RES) - 1; }
 
@@ -125,7 +137,10 @@ void fanSetDuty(uint8_t percent) {
   if (s_duty == 0 && percent > 0) {
     noInterrupts();
     s_pulses = 0;
+    s_firstEdgeUs = 0;
+    s_lastEdgeUs = 0;
     interrupts();
+    s_rpm = 0;
     s_blankStartMs = millis();
   }
   s_duty = percent;
@@ -172,6 +187,8 @@ void fanTick() {
   if ((uint32_t)(now - s_blankStartMs) < FAN_TACH_BLANK_MS) {
     noInterrupts();
     s_pulses = 0;
+    s_firstEdgeUs = 0;
+    s_lastEdgeUs = 0;
     interrupts();
     s_rpm = 0;
     s_lastTickMs = now;
@@ -183,23 +200,36 @@ void fanTick() {
 
   noInterrupts();
   uint32_t pulses = s_pulses;
+  uint32_t firstEdgeUs = s_firstEdgeUs;
+  uint32_t lastEdgeUs = s_lastEdgeUs;
   s_pulses = 0;
+  s_firstEdgeUs = 0;
   interrupts();
-
-  // RPM = 脉冲数 × 60秒 × 1000ms / (dt(ms) × 每转脉冲数)
-  uint64_t rpm64 = (uint64_t)pulses * 60000ULL / ((uint64_t)dt * FAN_PULSE_PER_REV);
-  s_rpm = (rpm64 > 60000ULL) ? 60000UL : (uint32_t)rpm64;
   s_lastTickMs = now;
 
-  // 信号存在性采样：1ms 内快速读 1000 次
-  int hiCnt = 0;
-  for (int i = 0; i < 1000; i++) {
-    if (digitalRead(PIN_FAN_TACH)) hiCnt++;
+  // 窗口计数法：1s 内有效边沿数（受窗口边界影响，误差 ±1 个边沿）
+  uint32_t winRpm = (uint32_t)((uint64_t)pulses * 60000ULL / ((uint64_t)dt * FAN_PULSE_PER_REV));
+
+  // 周期法：窗口内首末边沿跨度的平均值换算转速，平滑抖动且与窗口边界无关
+  uint32_t edgeRpm = 0;
+  uint32_t avgPeriodUs = 0;
+  bool edgeFresh = (lastEdgeUs != 0) &&
+                   ((uint32_t)((uint32_t)esp_timer_get_time() - lastEdgeUs) < FAN_TACH_STALE_MS * 1000UL);
+  if (edgeFresh && pulses >= 2 && firstEdgeUs != 0 && (int32_t)(lastEdgeUs - firstEdgeUs) > 0) {
+    avgPeriodUs = (lastEdgeUs - firstEdgeUs) / (pulses - 1);
+    uint64_t rpm64 = 60000000ULL / ((uint64_t)avgPeriodUs * FAN_PULSE_PER_REV);
+    edgeRpm = (rpm64 > 60000ULL) ? 60000UL : (uint32_t)rpm64;
+  } else if (edgeFresh) {
+    edgeRpm = winRpm;
   }
-  int lv = digitalRead(PIN_FAN_TACH);
-  ESP_LOGI(TAG, "[FAN TACH] p=%lu lv=%d hi=%d dt=%lums rpm=%u",
-           (unsigned long)pulses, lv, hiCnt, (unsigned long)dt, s_rpm);
-  LogCapture::printf("[FAN TACH] p=%lu lv=%d hi=%d dt=%lums rpm=%u\n",
-                     (unsigned long)pulses, lv, hiCnt, (unsigned long)dt, s_rpm);
+
+  s_rpm = edgeFresh ? edgeRpm : 0;
+
+  ESP_LOGI(TAG, "[FAN TACH] p=%lu dt=%lums per=%luus rpm=%u (win=%u)",
+           (unsigned long)pulses, (unsigned long)dt, (unsigned long)avgPeriodUs,
+           s_rpm, winRpm);
+  LogCapture::printf("[FAN TACH] p=%lu dt=%lums per=%luus rpm=%u (win=%u)\n",
+                     (unsigned long)pulses, (unsigned long)dt, (unsigned long)avgPeriodUs,
+                     s_rpm, winRpm);
 #endif
 }

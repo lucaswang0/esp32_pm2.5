@@ -69,6 +69,8 @@ static uint32_t s_onAccum = 0;
 static uint32_t s_offAccum = 0;
 static uint32_t s_stopMs = 0;
 static uint32_t s_faultAccum = 0;
+static bool s_boosting = false;
+static uint32_t s_boostStartMs = 0;
 
 static bool warmedUp(uint32_t now) { return (now - s_bootMs) >= WARMUP_MS; }
 
@@ -237,11 +239,16 @@ static void controlTask(uint32_t now) {
         s_onAccum += dt;
         if (s_onAccum >= PM_START_CONFIRM_MS) {
           relayWrite(true);
+          fanSetDuty(FAN_START_BOOST_PCT);
           s_state = ST_ON;
+          s_boosting = true;
+          s_boostStartMs = now;
           s_offAccum = 0;
           s_onAccum = 0;
-          ESP_LOGI(TAG, "[CTRL] 启动，PM=%.0f -> duty=%u%%", (float)s_pmAvg, dutyForPm(s_pmAvg));
-          LogCapture::printf("[CTRL] 启动，PM=%.0f -> duty=%u%%\n", (float)s_pmAvg, dutyForPm(s_pmAvg));
+          ESP_LOGI(TAG, "[CTRL] 启动，PM=%.0f -> 满速 %u%% 运行 %lus", (float)s_pmAvg,
+                   FAN_START_BOOST_PCT, (unsigned long)(FAN_START_BOOST_MS / 1000));
+          LogCapture::printf("[CTRL] 启动，PM=%.0f -> 满速 %u%% 运行 %lus\n", (float)s_pmAvg,
+                             FAN_START_BOOST_PCT, (unsigned long)(FAN_START_BOOST_MS / 1000));
         }
       } else {
         s_onAccum = 0;
@@ -249,12 +256,25 @@ static void controlTask(uint32_t now) {
       break;
 
     case ST_ON:
+      // 启动满速阶段：先全力排风，结束后再按阈值分级调速
+      if (s_boosting) {
+        if ((uint32_t)(now - s_boostStartMs) < FAN_START_BOOST_MS) {
+          fanSetDuty(FAN_START_BOOST_PCT);
+          break;
+        }
+        s_boosting = false;
+        ESP_LOGI(TAG, "[CTRL] 满速阶段结束，PM=%.0f -> duty=%u%%", (float)s_pmAvg,
+                 dutyForPm(s_pmAvg));
+        LogCapture::printf("[CTRL] 满速阶段结束，PM=%.0f -> duty=%u%%\n", (float)s_pmAvg,
+                           dutyForPm(s_pmAvg));
+      }
       fanSetDuty(dutyForPm(s_pmAvg));
       if (s_pmAvg <= PM_OFF_THRESHOLD) {
         s_offAccum += dt;
         if (s_offAccum >= PM_STOP_HOLD_MS) {
           fanSetDuty(0);
           s_state = ST_STOPPING;
+          s_boosting = false;
           s_stopMs = now;
           ESP_LOGI(TAG, "[CTRL] 浓度持续偏低，占空比归零，准备断电");
           LogCapture::printf("[CTRL] 浓度持续偏低，占空比归零，准备断电\n");
